@@ -1,0 +1,242 @@
+// Settings. "This browser" is kept in the browser; everything else is saved on the server (server/routes_settings.py).
+import { el, icon, clear, api, storage, ago, debounce, toast, avatarFor } from '../util.js';
+import { confirmDialog } from '../ui.js';
+import { state, setTheme, renderTop, refreshBoot } from '../app.js';
+import { autoplayEnabled, setAutoplayEnabled } from '../voice.js';
+import { livePrefs } from '../live_call.js';
+
+export const hasList = false;
+export const hasDetail = () => true;
+export function leave() { }
+export function renderList() { }
+
+const section = (text, sub) => el('div', { class: 'section-title' }, text, sub ? el('span', { class: 'faint', style: { textTransform: 'none', letterSpacing: 0, fontWeight: 500 }, text: `· ${sub}` }) : null);
+const row = (title, desc, ...control) => el('div', { class: 'set-row' }, el('div', { class: 'txt' }, el('b', { text: title }), desc ? el('div', null, desc) : null), el('div', { class: 'ctl' }, ...control));
+const button = (label, fn, cls = '') => {
+  const b = el('button', { class: `btn sm ${cls}`, type: 'button' }, label);
+  b.addEventListener('click', async () => { if (b.disabled) return; b.disabled = true; try { await fn(b); } finally { b.disabled = false; } });
+  return b;
+};
+const select = (label, options, value, onPick) => {
+  const s = el('select', { class: 'input', 'aria-label': label }, options.map(([v, l]) => el('option', { value: v, text: l })));
+  if (!options.some(([v]) => v === value)) s.append(el('option', { value, text: value }));
+  s.value = value;
+  s.addEventListener('change', () => onPick(s.value, s));
+  return s;
+};
+const seg = (opts, cur, onPick) => {
+  const box = el('div', { class: 'chips' });
+  const paint = () => box.replaceChildren(...opts.map(([v, l]) => { const b = el('button', { class: `chip ${cur === v ? 'on' : ''}`, type: 'button', 'aria-pressed': String(cur === v) }, l); b.addEventListener('click', () => { cur = v; onPick(v); paint(); }); return b; }));
+  paint(); return box;
+};
+const message = () => { const m = el('div', { class: 'set-msg', role: 'status' }); m.say = (t, kind = '') => { m.textContent = t; m.className = `set-msg ${kind}`; }; return m; };
+const SAMPLE = 'Hello. This is how I sound.';
+
+export async function renderMain(main) {
+  const head = el('div', { class: 'pane-head' }, el('div', { class: 'titles' }, el('h1', { text: 'Settings' }), el('div', { class: 'subline', text: 'Changes are saved right away.' })));
+  const scroll = el('div', { class: 'pane-scroll', style: { maxWidth: '820px' } }, el('div', { class: 'faint', text: 'Loading…' }));
+  clear(main).append(head, el('div', { class: 'pane-body' }, scroll));
+  let s;
+  try { s = await api('/api/settings'); }
+  catch (e) { clear(scroll).append(el('div', { class: 'banner err' }, icon('alert'), el('div', { text: `Couldn’t load the settings: ${e.message}` })), browserPart()); return; }
+  const serverPart = el('div');
+  const draw = () => clear(serverPart).append(assistantPart(s, save), voicePart(s, save, set), agentsPart(s, save, set), serverSection(s, save));
+  const set = (next) => { s = next; draw(); };
+  const save = async (patch, { redraw = true } = {}) => {
+    try { s = await api('/api/settings', { body: patch }); toast('Saved', 'ok'); if (redraw) draw(); return true; }
+    catch (e) { toast(e.message, 'err'); if (redraw) draw(); return false; }
+  };
+  draw();
+  clear(scroll).append(serverPart, accountPart(), browserPart(), connectionPart());
+}
+
+const textField = (label, value, placeholder, onSave) => {
+  const i = el('input', { class: 'input', 'aria-label': label, placeholder: placeholder || '', autocomplete: 'off', spellcheck: 'false', maxlength: '300' });
+  i.value = value || '';
+  const b = button('Save', () => onSave(i.value.trim()));
+  i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
+  return [i, b];
+};
+
+function assistantPart(s, save) {
+  const zones = Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : [];
+  const apps = Object.entries(s.options.platforms);
+  return el('div', null, section('Assistant'),
+    row('Name', 'Shown at the top, on your main agent and on the installed app.', ...textField('Assistant name', s.name, 'Hermes', v => save({ name: v }))),
+    row('Main chat app', 'Which app’s conversation is an agent’s main one. Automatic takes the newest.', select('Main chat app', [['auto', 'Automatic'], ...apps], s.platform, v => save({ platform: v }))),
+    row('Time zone', `Now using ${s.active_timezone}.`, select('Time zone', [['', 'Automatic'], ...zones.map(z => [z, z])], s.timezone, v => save({ timezone: v }))));
+}
+
+// ---------------------------------------------------------------------------------------------- voice
+async function hear(profile, note) {
+  note.say('Making the sound…');
+  const ctx = new (window.AudioContext || window.webkitAudioContext)(); ctx.resume();
+  try {
+    const res = await fetch('/api/live/speak', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-HAM-Request': '1' }, body: JSON.stringify({ profile, text: SAMPLE }) });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `error ${res.status}`);
+    const engine = res.headers.get('X-Voice-Engine'), rate = +res.headers.get('X-Sample-Rate') || 24000;
+    const raw = await res.arrayBuffer(), pcm = new Int16Array(raw, 0, raw.byteLength >> 1);
+    const buf = ctx.createBuffer(1, Math.max(1, pcm.length), rate), d = buf.getChannelData(0);
+    for (let i = 0; i < pcm.length; i++) d[i] = pcm[i] / 32768;
+    const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination); src.onended = () => ctx.close(); src.start();
+    note.say(engine === 'fish' ? 'Spoken by Fish Audio.' : 'Spoken by the local voice.', 'ok');
+  } catch (e) { note.say(e.message, 'err'); ctx.close().catch(() => {}); }
+}
+
+/** Search Fish Audio's library and pick a voice; a plain id can be pasted too. */
+function fishPicker(s, value, onPick, emptyLabel) {
+  const input = el('input', { class: 'input', placeholder: 'Search voices or paste an id', 'aria-label': 'Search Fish Audio voices', autocomplete: 'off', spellcheck: 'false' });
+  const list = el('div', { class: 'set-voices', hidden: true });
+  let mine = false;
+  const find = async () => {
+    const q = input.value.trim();
+    if (/^[0-9a-f]{32}$/.test(q)) { onPick(q); return; }
+    list.hidden = false; list.replaceChildren(el('button', { type: 'button', disabled: true, text: 'Searching…' }));
+    try {
+      const { voices } = await api(`/api/settings/fish-voices?q=${encodeURIComponent(q)}${mine ? '&mine=1' : ''}`);
+      list.replaceChildren(...[...(value ? [{ id: '', title: emptyLabel, languages: [] }] : []), ...voices].map(v => {
+        const b = el('button', { type: 'button', class: v.id === value ? 'on' : '' }, v.title, el('span', { text: v.languages.join(', ') }));
+        b.addEventListener('click', () => onPick(v.id)); return b;
+      }));
+      if (!voices.length) list.append(el('button', { type: 'button', disabled: true, text: 'No voice found.' }));
+    } catch (e) { list.replaceChildren(el('button', { type: 'button', disabled: true, text: e.message })); }
+  };
+  input.addEventListener('input', debounce(find, 350)); input.addEventListener('focus', () => { if (list.hidden) find(); });
+  const own = button('My voices', async () => { mine = !mine; own.classList.toggle('primary', mine); await find(); });
+  if (!s.voice.fish_key.set) { input.disabled = true; input.placeholder = 'Needs a Fish Audio key'; own.disabled = true; }
+  return [input, own, list];
+}
+
+const piperOptions = (s, first) => [['', first], ...s.options.piper_voices.map(v => [v.id, v.installed ? v.label : `${v.label} (download)`])];
+/** Pick a local voice; one that is not here yet is downloaded first. */
+const piperSelect = (s, value, first, set, save) => {
+  const note = message();
+  const box = select('Local voice', piperOptions(s, first), value, async (id) => {
+    if (id && !s.options.piper_voices.find(v => v.id === id)?.installed) {
+      note.say('Downloading (up to 100 MB)…'); box.disabled = true;
+      try { await api('/api/settings/piper-voice', { body: { id } }); }
+      catch (e) { note.say(e.message, 'err'); box.disabled = false; box.value = value; return; }
+    }
+    save(id);
+  });
+  return [box, note];
+};
+
+function voicePart(s, save, set) {
+  const v = s.voice, main = state.boot?.agents?.[0]?.id || 'default';
+  const key = el('input', { class: 'input', type: 'password', 'aria-label': 'Fish Audio API key', placeholder: v.fish_key.set ? '•••••••• stored' : 'Paste the key', autocomplete: 'off', spellcheck: 'false' });
+  const keyNote = message(), hearNote = message(), sttNote = message();
+  const test = async () => {
+    keyNote.say('Testing…');
+    try { const r = await api('/api/settings/fish-test', { body: {} }); keyNote.say(r.ok ? `Works (${(r.ms / 1000).toFixed(1)} s).` : r.error, r.ok ? 'ok' : 'err'); }
+    catch (e) { keyNote.say(e.message, 'err'); }
+  };
+  const store = button('Save and test', async () => {
+    const value = key.value.trim(); key.value = '';
+    if (!value) { keyNote.say('Paste a key first.', 'err'); return; }
+    try { s = await api('/api/settings/fish-key', { body: { key: value } }); } catch (e) { keyNote.say(e.message, 'err'); return; }
+    await test();
+    const said = keyNote.textContent, cls = keyNote.className;
+    set(s);
+    const fresh = document.getElementById('fish-msg'); if (fresh) { fresh.textContent = said; fresh.className = cls; }
+  }, 'primary');
+  key.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); store.click(); } });
+  keyNote.id = 'fish-msg';
+  const from = v.fish_key.source === 'hermes' ? 'Using the key Hermes already has. A key pasted here is used instead.' : v.fish_key.set ? 'A key is stored on the server. It is never shown again.' : el('span', null, 'Natural voices over the internet. Make a key at ', el('a', { href: 'https://fish.audio', target: '_blank', rel: 'noopener', text: 'fish.audio' }), ', then paste it here.');
+  const remove = v.fish_key.source === 'app' ? button('Remove', async () => {
+    if (!await confirmDialog({ title: 'Remove the Fish Audio key?', body: 'Agents then speak with the local voice, if there is one.', confirmLabel: 'Remove', danger: true })) return;
+    try { set(await api('/api/settings/fish-key', { body: { key: '' } })); toast('Removed', 'ok'); } catch (e) { toast(e.message, 'err'); }
+  }) : null;
+  const saveVoice = (patch) => save({ voice: patch });
+  return el('div', { id: 'voice' }, section('Voice', 'used for Live calls'),
+    row('Speak with', 'Automatic uses Fish Audio when there is a key, and the local voice when Fish is slow or fails. Local only never sends words to the internet.',
+      select('Voice engine', [['auto', 'Automatic'], ['fish', 'Fish Audio, local as backup'], ['piper', 'Local voice only (Piper)']], v.engine, x => saveVoice({ engine: x }))),
+    row('Fish Audio key', from, key, store, v.fish_key.set ? button('Test', test) : null, remove, keyNote),
+    row('Fish Audio voice', v.fish_voice ? `Chosen: ${v.fish_voice}` : 'Not chosen: the voice Hermes uses, else a standard one.', ...fishPicker(s, v.fish_voice, id => saveVoice({ fish_voice: id }), 'No choice (standard)')),
+    row('Fish Audio model', 'The free models cost nothing. s2.1 starts speaking fastest.', select('Fish Audio model', s.options.fish_models.map(m => [m, m]), v.fish_model, x => saveVoice({ fish_model: x }))),
+    row('Local voice', v.piper.installed ? 'Runs on the server, free and private. Also the backup for Fish Audio.' : 'Piper is not installed in Hermes yet. On the server run: hermes pm install --extra piper',
+      ...piperSelect(s, v.piper_voice, 'Automatic', set, id => saveVoice({ piper_voice: id }))),
+    row('Hear it', 'Plays one sentence with the choices above.', button('Play a sample', () => hear(main, hearNote)), hearNote),
+    row('Speech to text', `Runs on the server with Whisper. Bigger models hear better but answer later; the first use downloads the model. Saved in Hermes for all agents${s.stt.provider !== 'local' && s.stt.provider !== 'auto' ? `, and replaces “${s.stt.provider}”` : ''}.`,
+      select('Speech to text model', s.stt.models.map(m => [m, `${m}${m === 'base' ? ' (standard)' : m === 'tiny' ? ' (fastest)' : m === 'large-v3' ? ' (best, slow)' : ''}`]), s.stt.model, async (model) => {
+        sttNote.say('Saving…');
+        try { set(await api('/api/settings/stt', { body: { model } })); toast('Saved', 'ok'); } catch (e) { sttNote.say(e.message, 'err'); }
+      }), sttNote));
+}
+
+// ---------------------------------------------------------------------------------------------- agents
+function agentsPart(s, save, set) {
+  const ids = Object.keys(s.agents);
+  const move = (id, by) => { const o = [...ids], i = o.indexOf(id); o.splice(i, 1); o.splice(i + by, 0, id); return save({ order: o }).then(refreshBoot); };
+  return el('div', null, section('Agents', 'found in Hermes'), ids.map((id, i) => {
+    const a = s.agents[id], patch = (p) => save({ agents: { [id]: p } }), note = message();
+    const open = storage.get(`settings.agent.${id}`, false);
+    const d = el('details', { class: 'card set-agent', open: open || null },
+      el('summary', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } }, avatarFor(id, a.label, 'sm'), el('b', { text: a.label }), el('span', { class: 'faint mono', style: { fontSize: '11.5px' }, text: id }), a.hidden ? el('span', { class: 'tag', text: 'hidden' }) : null, el('span', { class: 'faint', style: { marginLeft: 'auto', fontSize: '12px' }, text: 'Change' })),
+      row('Name', null, ...textField(`Name of ${id}`, a.custom_label, a.label, v => patch({ label: v }))),
+      row('Show this agent', 'Hidden agents keep running; they only disappear from Home, Live and Chats.', seg([[false, 'Show'], [true, 'Hide']], a.hidden, v => patch({ hidden: v }))),
+      a.chats.length > 1 ? row('Main conversation', 'Where Talk and the first message go.', select('Main conversation', [['auto', 'Automatic (newest)'], ...a.chats.map(c => [c.key, `${s.options.platforms[c.platform] || c.platform}: ${c.title}`])], a.chat, v => patch({ chat: v }))) : null,
+      row('Own Fish Audio voice', a.fish_voice ? `Chosen: ${a.fish_voice}` : 'Same as the general voice.', ...fishPicker(s, a.fish_voice, v => patch({ fish_voice: v }), 'Same as the general voice')),
+      row('Own local voice', null, ...piperSelect(s, a.piper_voice, 'Same as the general voice', set, v => patch({ piper_voice: v }))),
+      row('Hear it', null, button('Play a sample', () => hear(id, note)), note),
+      ids.length > 1 ? row('Position', 'The first agent is your main one.', button('Up', () => move(id, -1)), button('Down', () => move(id, 1))) : null);
+    d.addEventListener('toggle', () => storage.set(`settings.agent.${id}`, d.open));
+    if (i === 0) d.querySelectorAll('button').forEach(b => { if (b.textContent === 'Up') b.disabled = true; });
+    if (i === ids.length - 1) d.querySelectorAll('button').forEach(b => { if (b.textContent === 'Down') b.disabled = true; });
+    return d;
+  }));
+}
+
+function serverSection(s, save) {
+  return el('div', null, section('Server'),
+    row('Web addresses', `Names this server may be opened under, separated by commas. ${s.active_hosts.length ? `Allowed now: ${s.active_hosts.join(', ')}.` : 'Only this computer itself for now.'} A Tailscale name is found by itself.`,
+      ...textField('Web addresses', s.public_hosts.join(', '), 'agents.example.com', v => save({ public_hosts: v.split(/[\s,]+/).filter(Boolean) }))));
+}
+
+// ---------------------------------------------------------------------------------------------- account
+function accountPart() {
+  const note = message(), list = el('div');
+  const pw = (label, ac) => el('input', { class: 'input', type: 'password', placeholder: label, 'aria-label': label, autocomplete: ac, maxlength: '200' });
+  const cur = pw('Current password', 'current-password'), one = pw('New password', 'new-password'), two = pw('New password again', 'new-password');
+  const change = button('Change', async () => {
+    if (one.value !== two.value) { note.say('The new passwords are different.', 'err'); return; }
+    try { await api('/api/password', { body: { current: cur.value, new: one.value } }); note.say('Changed. Every other browser and app is signed out.', 'ok'); cur.value = one.value = two.value = ''; load(); }
+    catch (e) { note.say(e.message, 'err'); }
+  });
+  const load = async () => {
+    try {
+      const { devices } = await api('/api/devices');
+      list.replaceChildren(...devices.map(d => row(`${d.client}${d.current ? ' (this one)' : ''}`, `${d.kind === 'token' ? 'App' : 'Browser'} · last used ${ago(d.used)}`,
+        d.current ? null : button('Sign out', async () => { try { await api('/api/devices/revoke', { body: { id: d.id } }); } catch (e) { toast(e.message, 'err'); } load(); }))));
+    } catch { /* offline */ }
+  };
+  load();
+  const out = button('Sign out here', async () => { await api('/api/logout', { body: {} }).catch(() => {}); location.replace('/login'); });
+  return el('div', null, section('Password and sign-ins'),
+    row('Change the password', 'At least 10 characters.', cur, one, two, change, note), row('This browser', null, out), list);
+}
+
+function browserPart() {
+  const theme = document.documentElement.dataset.theme;
+  return el('div', null, section('This browser'),
+    row('Theme', null, seg([['dark', 'Dark'], ['light', 'Light']], theme, (v) => { setTheme(v); renderTop(); })),
+    row('Live call: pause that ends your turn', 'Choose Long if it cuts you off while you think, Short if it feels slow to answer.', seg([['short', 'Short'], ['normal', 'Normal'], ['long', 'Long']], livePrefs.pause, (v) => { livePrefs.pause = v; })),
+    row('Live call: interrupt by talking', 'Turn off if the agent keeps interrupting itself (it hears its own voice). Tapping the circle always interrupts.', seg([[true, 'On'], [false, 'Off']], livePrefs.talkOver, (v) => { livePrefs.talkOver = v; })),
+    row('Play voice replies', 'When an agent answers your voice note in the conversation on screen, play its reply once.', seg([[true, 'On'], [false, 'Off']], autoplayEnabled(), (v) => setAutoplayEnabled(v))),
+    state.boot?.features?.claude_code ? row('Claude Code: show Hermes-internal processes', 'Processes that Hermes starts for its own work.', seg([[true, 'Show'], [false, 'Hide']], storage.get('claude.internal', false), (v) => storage.set('claude.internal', v))) : null,
+    state.boot?.features?.claude_code ? row('Claude Code: show system entries', 'Injected context, reminders and notices in transcripts.', seg([[true, 'Show'], [false, 'Hide']], storage.get('claude.showMeta', false), (v) => storage.set('claude.showMeta', v))) : null);
+}
+
+function connectionPart() {
+  const kv = el('div', { class: 'kv' });
+  const add = (k, v) => kv.append(el('div', { class: 'k', text: k }), el('div', { class: 'v', text: v || '—' }));
+  const br = state.status?.bridge || state.boot?.bridge || {};
+  add('Hermes', br.connected ? `connected ${ago(br.connected_at)}` : `not connected${br.error ? ': ' + br.error : ''}`);
+  add('Gateway', br.gateway_url);
+  add('Changes', state.boot?.allow_writes ? 'allowed' : 'switched off on this server');
+  add('Version', state.boot?.version);
+  const keys = [['Ctrl/⌘ K', 'Command palette (also “Talk live with…”)'], ['Alt 1 – 9', 'Home, Live, Chats and the other pages'], ['Mic button', 'Hold to talk, or tap to start and tap again to send'], ['/', 'Search the list'], ['j / k', 'Next / previous item'], ['Enter', 'Send (Shift+Enter for a new line)'], ['Esc', 'Stop the running turn · close dialogs'], ['M', 'Mute, during a Live call']];
+  const kt = el('div', { class: 'kv', style: { gridTemplateColumns: '140px 1fr' } });
+  for (const [k, d] of keys) kt.append(el('div', null, el('span', { class: 'kbd', text: k })), el('div', { class: 'v', style: { fontFamily: 'var(--font)', fontSize: '13px' }, text: d }));
+  return el('div', null, section('Connection'), el('div', { class: 'card' }, kv), section('Keyboard'), el('div', { class: 'card' }, kt));
+}

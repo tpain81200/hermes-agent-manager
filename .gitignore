@@ -1,0 +1,8 @@
+/.venv/
+/data/
+/backups/
+/ham.env
+__pycache__/
+*.pyc
+*.log
+.DS_Store

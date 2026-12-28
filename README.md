@@ -1,0 +1,55 @@
+# Hermes Agent Manager App
+
+A private web app (and API for a mobile/desktop app) for your own [Hermes Agent](https://hermes-agent.nousresearch.com/docs/)
+installation. It runs next to Hermes on Linux or macOS, for one owner, with a password.
+
+- **Live call**: talk hands-free with any agent. One tap on Home, on the Live page, or next to an agent in the chat list.
+- **Chats**: every conversation of every agent. The conversation from your chat app (Telegram, Signal, Slack, ...) continues here, both ways.
+- **Agents are discovered**: each Hermes profile appears by itself. Names, order, voices and the main chat are set in Settings.
+- **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
+- **The rest**: scheduled jobs, skills, memory, logs, toolsets and plugins, agent-to-agent conversations, Claude Code sessions.
+
+## Install
+
+You need a working Hermes with its gateway running, and Python 3.12 or newer (the one Hermes brings along is used when it is there).
+
+```
+git clone <this repository> hermes-agent-manager
+cd hermes-agent-manager
+./install.sh                  # add --tailscale to reach it from your phone
+```
+
+It prints a link. Open it, choose your password, and you land in **Settings**. More: [docs/INSTALL.md](docs/INSTALL.md).
+
+## Set it up in the app
+
+| In Settings | |
+|---|---|
+| Fish Audio key | Paste it, press *Save and test*. Kept on the server in a private file and never shown again |
+| Voice | Search Fish Audio's voices, or download a free local one. Each agent can have its own |
+| Speak with | Automatic (Fish Audio, with the local voice as backup) or local only |
+| Speech to text | The Whisper model Hermes uses, from `tiny` to `large-v3` |
+| Assistant, agents | Names, order, hidden agents, main chat app |
+| Server, password | Web addresses, password, signed-in browsers and apps |
+
+A key and voice already set up in Hermes are used until you choose something here.
+
+## Parts
+
+| Folder | |
+|---|---|
+| `server/` | Python (aiohttp). Reads Hermes' files, talks to its gateway |
+| `web/` | The web app: plain JavaScript modules, no build step |
+| `app/` | The Flutter app for phones and computers |
+| `tools/` | `ask-owner`, the helper agents use for private requests |
+| `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
+| `docs/` | [Install](docs/INSTALL.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+
+## Limits
+
+- One owner, one password. Whoever has the password controls your agents, and through them your user account.
+- Live calls need `https://` or the computer itself (browsers block the microphone elsewhere).
+- Groups and channels are read-only here, because a reply would be read by other people.
+- It uses Hermes' local control socket and session files. A large Hermes update can require an update here.
+
+No license has been chosen yet. Hermes Agent is a project of Nous Research; this is an independent companion.

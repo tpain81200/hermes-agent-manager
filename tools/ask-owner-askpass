@@ -1,0 +1,7 @@
+#!/bin/sh
+# SSH_ASKPASS / SUDO_ASKPASS program for agents: the owner types the password in Hermes Agent Manager and it is handed
+# only to the ssh/sudo process that asked. See `ask-owner --help`.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PY="$HERE/../.venv/bin/python"
+[ -x "$PY" ] || PY=python3
+exec "$PY" -I "$HERE/ask-owner" askpass "$@"

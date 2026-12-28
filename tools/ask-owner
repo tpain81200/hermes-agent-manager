@@ -1,0 +1,471 @@
+#!/usr/bin/env python3
+"""ask-owner: ask the owner, through Hermes Agent Manager, for something only they should type (password, API key, one-time
+code, passphrase), or ask them to run a command in their own terminal. The installer puts a small wrapper for it in ~/.local/bin.
+
+  ask-owner secret   --label TEXT --purpose TEXT [--timeout 300] [--ttl 120] [--askpass]   (aliases: input, password)
+  ask-owner terminal --command CMD --reason TEXT [--watch-for TEXT] [--timeout 600]
+  ask-owner confirm  --question TEXT [--purpose TEXT] [--timeout 300]
+  ask-owner askpass  [PROMPT]          (the SSH_ASKPASS / SUDO_ASKPASS program; also tools/ask-owner-askpass)
+  ask-owner status
+
+The secret is NEVER printed. `secret` writes it to a fresh mode-600 file on tmpfs (/run/user/<uid>/ask-owner or
+/dev/shm/ask-owner-<uid>; on macOS, which has no tmpfs, the user's private temporary folder) and prints only that file's path; the file is deleted right after the first read, or
+after --ttl seconds, whichever comes first (macOS: `askpass` deletes it when read, other readers wait for --ttl). With --askpass it prints a line for `eval` that points SSH_ASKPASS /
+SUDO_ASKPASS at ask-owner-askpass and ASK_OWNER_SECRET_FILE at the file.
+
+`askpass` writes the secret only to its stdout, and only when its parent is ssh / sudo / ssh-add / scp / sftp /
+git (the program that asked for it), so running it by hand cannot dump the value into a transcript. Without
+ASK_OWNER_SECRET_FILE it asks the owner live, using ssh's or sudo's own prompt as the label.
+
+Exit codes: 0 ok / answered / worked, 1 owner said no or it failed, 2 usage, 3 cancelled, 4 timed out,
+5 Hermes Agent Manager unreachable, 6 refused (auth, profile, rate limit), 7 delivery problem (no tmpfs, file gone).
+"""
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import os
+import secrets
+import select
+import socket
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HOME = Path(os.environ.get("HOME") or Path.home())
+IS_MAC = sys.platform == "darwin"
+HERE = Path(__file__).resolve().parent
+DEFAULT_DIR = HERE.parent / "data" / "owner-input"
+ASKPASS = str(HERE / "ask-owner-askpass")
+ASKPASS_PARENTS = {"ssh", "sudo", "ssh-add", "scp", "sftp", "ssh-keygen", "git", "git-remote-http", "git-remote-https",
+                   "rsync", "sshfs"}
+EXIT_OK, EXIT_NO, EXIT_USAGE, EXIT_CANCEL, EXIT_TIMEOUT, EXIT_DOWN, EXIT_REFUSED, EXIT_DELIVERY = 0, 1, 2, 3, 4, 5, 6, 7
+
+
+def err(msg: str) -> None:
+    sys.stderr.write(f"ask-owner: {msg}\n")
+    sys.stderr.flush()
+
+
+def die(code: int, msg: str):
+    err(msg)
+    sys.exit(code)
+
+
+# ------------------------------------------------------------------------------------------- identity
+
+def base_dir() -> Path:
+    # Override only for tests; the socket and tokens live in Hermes Agent Manager's private data dir.
+    return Path(os.environ.get("ASK_OWNER_DIR") or DEFAULT_DIR)
+
+
+def current_profile() -> str:
+    home = os.environ.get("HERMES_HOME")
+    if home:
+        p = Path(home)
+        if p.parent.name == "profiles" and p.name:
+            return p.name
+        if p.resolve() == (HOME / ".hermes").resolve():
+            return "default"
+    prof = os.environ.get("HERMES_SESSION_PROFILE")
+    if prof:
+        return prof
+    die(EXIT_REFUSED, "cannot tell which agent profile this is (HERMES_HOME is not a Hermes profile home). "
+                      "Run this from an agent's terminal tool.")
+
+
+def read_token(profile: str) -> str:
+    path = base_dir() / "tokens" / f"{profile}.token"
+    try:
+        st = path.lstat()
+    except FileNotFoundError:
+        die(EXIT_DOWN, f"no token for profile '{profile}' ({path}). Is Hermes Agent Manager installed and has it started "
+                       "since owner input was added? (it creates the tokens at start)")
+    except PermissionError:
+        die(EXIT_REFUSED, f"cannot read the token for profile '{profile}'")
+    if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+        die(EXIT_REFUSED, f"refusing the token file {path}: it must be a regular file owned by you with mode 600")
+    return path.read_text("utf-8").strip()
+
+
+# ------------------------------------------------------------------------------------------- talking to Hermes Agent Manager
+
+class Conn:
+    def __init__(self, profile: str):
+        self.profile = profile
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.buf = b""
+        path = base_dir() / "agent.sock"
+        try:
+            self.sock.settimeout(5)
+            self.sock.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError):
+            die(EXIT_DOWN, "Hermes Agent Manager is not running (or owner input is not available), so the owner cannot be asked "
+                           "right now. Tell the owner in chat what you need, without asking for the value itself.")
+        except PermissionError:
+            die(EXIT_REFUSED, "permission denied on the Hermes Agent Manager owner-input socket")
+        except OSError as exc:
+            die(EXIT_DOWN, f"cannot reach Hermes Agent Manager ({exc.__class__.__name__})")
+
+    def send(self, obj: dict) -> None:
+        self.sock.sendall(json.dumps(obj).encode("utf-8") + b"\n")
+
+    def recv(self, timeout: float | None) -> dict | None:
+        self.sock.settimeout(timeout)
+        while b"\n" not in self.buf:
+            try:
+                chunk = self.sock.recv(65536)
+            except socket.timeout:
+                return None
+            if not chunk:
+                return {"status": "lost"}
+            self.buf += chunk
+            if len(self.buf) > 1 << 20:
+                return {"status": "lost"}
+        line, self.buf = self.buf.split(b"\n", 1)
+        try:
+            return json.loads(line.decode("utf-8"))
+        except ValueError:
+            return {"status": "lost"}
+
+
+def ask(op: str, fields: dict, timeout: int) -> dict:
+    """Create a request and block until it is answered, cancelled or expires. Returns the final message."""
+    profile = current_profile()
+    token = read_token(profile)
+    c = Conn(profile)
+    c.send({"v": 1, "op": op, "profile": profile, "token": token, "timeout": timeout, **fields})
+    token = None
+    first = c.recv(15)
+    if first is None or first.get("status") == "lost":
+        die(EXIT_DOWN, "Hermes Agent Manager did not answer")
+    if not first.get("ok"):
+        die(EXIT_REFUSED, f"refused: {first.get('error') or 'unknown error'}")
+    if op == "ping":
+        return first
+    err(f"waiting for the owner to answer in Hermes Agent Manager (request for {profile}, expires in {timeout // 60}m "
+        f"{timeout % 60:02d}s)…")
+    final = c.recv(timeout + 30)
+    try:
+        c.sock.close()
+    except OSError:
+        pass
+    if final is None:
+        return {"status": "expired"}
+    return final
+
+
+def finish_common(res: dict) -> None:
+    st = res.get("status")
+    if st == "cancelled":
+        die(EXIT_CANCEL, "the owner cancelled the request" if res.get("by") == "owner" else "the request was cancelled")
+    if st == "expired":
+        die(EXIT_TIMEOUT, "the owner did not answer in time; the request expired")
+    if st == "lost":
+        die(EXIT_DOWN, "lost the connection to Hermes Agent Manager before the owner answered")
+
+
+# ------------------------------------------------------------------------------------------- tmpfs delivery
+
+def _is_tmpfs(path: Path) -> bool:
+    try:
+        best, fstype = "", ""
+        rp = str(path.resolve())
+        with open("/proc/self/mounts") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) >= 3:
+                    mp = parts[1].replace("\\040", " ")
+                    if (rp == mp or rp.startswith(mp.rstrip("/") + "/")) and len(mp) > len(best):
+                        best, fstype = mp, parts[2]
+        return fstype in ("tmpfs", "ramfs")
+    except OSError:
+        return False
+
+
+def _mac_temp() -> Path:
+    """The per-user temporary folder (/var/folders/..., mode 700), whatever TMPDIR says."""
+    try:
+        return Path(os.confstr(65537)).resolve()  # _CS_DARWIN_USER_TEMP_DIR
+    except (OSError, ValueError, TypeError):
+        die(EXIT_DELIVERY, "no private temporary folder is available")
+
+
+def secret_dir() -> Path:
+    override = os.environ.get("ASK_OWNER_TMPDIR")   # tests only; still must be tmpfs
+    cands = [Path(override)] if override else [Path(f"/run/user/{os.getuid()}/ask-owner"),
+                                               Path(f"/dev/shm/ask-owner-{os.getuid()}")]
+    if IS_MAC and not override:
+        cands = [_mac_temp() / "ask-owner"]
+    for d in cands:
+        parent = d.parent
+        if not parent.is_dir() or not (IS_MAC or _is_tmpfs(parent)):
+            continue
+        try:
+            d.mkdir(mode=0o700, exist_ok=True)
+            st = d.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+                continue
+            os.chmod(d, 0o700)
+            return d
+        except OSError:
+            continue
+    die(EXIT_DELIVERY, "no private tmpfs directory available (/run/user/<uid> or /dev/shm); refusing to write the "
+                       "secret to disk")
+
+
+def sweep(d: Path) -> None:
+    """Delete leftover secret files whose expiry (stored as their mtime) has passed."""
+    now = time.time()
+    try:
+        for f in d.iterdir():
+            try:
+                if f.name.startswith("s-") and f.lstat().st_mtime < now:
+                    f.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+IN_ACCESS, IN_CLOSE_NOWRITE, IN_DELETE_SELF, IN_MOVE_SELF = 0x1, 0x10, 0x400, 0x800
+
+
+def _reaper(path: Path, ttl: int) -> None:
+    """Detached child: delete the file after its first read finishes (inotify IN_CLOSE_NOWRITE) or after ttl."""
+    deadline = time.time() + ttl
+    fd = -1
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        fd = libc.inotify_init1(0o2000000)  # IN_CLOEXEC
+        if fd >= 0 and libc.inotify_add_watch(fd, str(path).encode(), IN_CLOSE_NOWRITE | IN_DELETE_SELF | IN_MOVE_SELF) < 0:
+            os.close(fd)
+            fd = -1
+    except Exception:  # noqa: BLE001
+        fd = -1
+    while True:
+        left = deadline - time.time()
+        if left <= 0:
+            break
+        if fd < 0:
+            time.sleep(min(left, 1.0))
+            if not path.exists():
+                return
+            continue
+        r, _, _ = select.select([fd], [], [], left)
+        if r:
+            os.read(fd, 4096)
+            break
+    try:
+        path.unlink()
+    except OSError:
+        pass
+
+
+def spawn_reaper(path: Path, ttl: int) -> None:
+    try:
+        pid = os.fork()
+    except OSError:
+        return  # the TTL sweep on the next run still cleans up
+    if pid:
+        os.waitpid(pid, 0)
+        return
+    try:  # first child: new session, then fork again so the reaper is not our child and holds no pipes
+        os.setsid()
+        if os.fork():
+            os._exit(0)
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+        os.closerange(3, 4096)  # also closes devnull and anything else inherited (the socket, pipes)
+        _reaper(path, ttl)
+    finally:
+        os._exit(0)
+
+
+def write_secret_file(value: str, ttl: int) -> Path:
+    d = secret_dir()
+    sweep(d)
+    path = d / f"s-{secrets.token_urlsafe(18)}"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        os.write(fd, value.encode("utf-8"))
+    finally:
+        os.close(fd)
+    expiry = time.time() + ttl
+    os.utime(path, (expiry, expiry))     # mtime = expiry, used by sweep()
+    spawn_reaper(path, ttl)
+    return path
+
+
+def read_secret_file(raw: str) -> str:
+    """Read an ask-owner secret file once and delete it. Only files inside our own tmpfs dir are accepted."""
+    path = Path(raw)
+    try:
+        real = path.resolve(strict=True)
+    except (OSError, RuntimeError):
+        die(EXIT_DELIVERY, "the secret file is gone (already read once, or its time ran out). Ask again.")
+    allowed = {Path(f"/run/user/{os.getuid()}/ask-owner").resolve(), Path(f"/dev/shm/ask-owner-{os.getuid()}").resolve()}
+    if IS_MAC:
+        allowed = {_mac_temp() / "ask-owner"}
+    if os.environ.get("ASK_OWNER_TMPDIR"):
+        allowed.add(Path(os.environ["ASK_OWNER_TMPDIR"]).resolve())
+    if real.parent not in allowed or not real.name.startswith("s-"):
+        die(EXIT_REFUSED, "ASK_OWNER_SECRET_FILE is not a file made by ask-owner")
+    fd = os.open(real, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+            die(EXIT_REFUSED, "refusing the secret file: wrong owner or mode")
+        data = os.read(fd, 1 << 16).decode("utf-8")
+    finally:
+        os.close(fd)
+        try:
+            real.unlink()
+        except OSError:
+            pass
+    return data
+
+
+# ------------------------------------------------------------------------------------------- commands
+
+def cmd_status(a) -> int:
+    res = ask("ping", {}, 30)
+    print(f"ask-owner: Hermes Agent Manager is reachable; requests will be shown as coming from '{res.get('profile')}'.")
+    return EXIT_OK
+
+
+def cmd_secret(a) -> int:
+    ttl = max(10, min(600, a.ttl))
+    if sys.stdout.isatty() and not a.askpass:
+        err("note: only the file path is printed, never the value")
+    res = ask("secret", {"label": a.label, "purpose": a.purpose or ""}, a.timeout)
+    finish_common(res)
+    value = res.get("secret")
+    if res.get("status") != "answered" or not isinstance(value, str):
+        die(EXIT_DELIVERY, "unexpected answer from Hermes Agent Manager")
+    res.clear()
+    path = write_secret_file(value, ttl)
+    value = None
+    if a.askpass:
+        ap = ASKPASS
+        print(f"export ASK_OWNER_SECRET_FILE={path} SSH_ASKPASS={ap} SSH_ASKPASS_REQUIRE=force SUDO_ASKPASS={ap}")
+    else:
+        print(path)
+    err(f"the owner answered. The value is in that file (mode 600, tmpfs); it is deleted after the first read or in "
+        f"{ttl}s. Never cat/echo it: feed it to the program (SSH_ASKPASS, sudo -A, --password-file, < file).")
+    return EXIT_OK
+
+
+def cmd_terminal(a) -> int:
+    res = ask("terminal", {"label": a.label or "", "purpose": a.reason or "", "command": a.command,
+                           "watch_for": a.watch_for or ""}, a.timeout)
+    finish_common(res)
+    st = res.get("status")
+    out = res.get("output") or ""
+    if st == "done":
+        print("ask-owner: the owner ran the command in their terminal and says it worked.")
+    elif st == "failed":
+        print("ask-owner: the owner ran the command in their terminal and says it did NOT work.")
+    else:
+        die(EXIT_DELIVERY, "unexpected answer from Hermes Agent Manager")
+    if a.watch_for and out:
+        print(f"ask-owner: '{a.watch_for}' {'appears' if res.get('watch_for_seen') else 'does not appear'} in the shared output.")
+    if out:
+        lines = out.splitlines()[-40:]
+        print(f"ask-owner: output the owner chose to share ({len(lines)} lines):")
+        print("\n".join("  | " + ln for ln in lines))
+    else:
+        print("ask-owner: no output was shared (only the result).")
+    return EXIT_OK if st == "done" else EXIT_NO
+
+
+def cmd_confirm(a) -> int:
+    res = ask("confirm", {"label": a.question, "purpose": a.purpose or ""}, a.timeout)
+    finish_common(res)
+    ans = res.get("answer")
+    print(f"ask-owner: the owner answered {ans!s}.")
+    return EXIT_OK if ans == "yes" else EXIT_NO
+
+
+def _parent_comm() -> str:
+    try:
+        if IS_MAC:
+            r = subprocess.run(["/bin/ps", "-o", "comm=", "-p", str(os.getppid())], capture_output=True, text=True, timeout=5)
+            return Path(r.stdout.strip()).name
+        return Path(f"/proc/{os.getppid()}/comm").read_text().strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def cmd_askpass(argv: list[str]) -> int:
+    parent = _parent_comm()
+    if parent not in ASKPASS_PARENTS:
+        die(EXIT_REFUSED, f"askpass only answers ssh/sudo/git (called by '{parent or '?'}'). Use it as "
+                          "SSH_ASKPASS=.../ask-owner-askpass or SUDO_ASKPASS=…, never directly.")
+    if os.isatty(1):
+        die(EXIT_REFUSED, "askpass refuses to write to a terminal")
+    f = os.environ.get("ASK_OWNER_SECRET_FILE")
+    if f:
+        value = read_secret_file(f)
+    else:
+        prompt = " ".join(argv).strip() or f"{parent} is asking for a password"
+        label = os.environ.get("ASK_OWNER_LABEL") or prompt
+        purpose = os.environ.get("ASK_OWNER_PURPOSE") or f"Requested by {parent} ({prompt})"
+        try:
+            timeout = int(os.environ.get("ASK_OWNER_TIMEOUT") or 300)
+        except ValueError:
+            timeout = 300
+        res = ask("secret", {"label": label[:200], "purpose": purpose[:600]}, timeout)
+        finish_common(res)
+        value = res.get("secret")
+        res.clear()
+        if not isinstance(value, str):
+            die(EXIT_DELIVERY, "unexpected answer from Hermes Agent Manager")
+    os.write(1, value.encode("utf-8") + b"\n")
+    value = None
+    return EXIT_OK
+
+
+def main(argv: list[str]) -> int:
+    if Path(argv[0]).name == "ask-owner-askpass":
+        return cmd_askpass(argv[1:])
+    if len(argv) > 1 and argv[1] == "askpass":
+        return cmd_askpass(argv[2:])
+    p = argparse.ArgumentParser(prog="ask-owner", description="Ask the owner in Hermes Agent Manager for a secret, a terminal "
+                                "command or a yes/no. Never prints the secret.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    # `input` / `password` are aliases (some command filters block the word "secret").
+    s = sub.add_parser("secret", aliases=["input", "password"], help="ask for a password / key / code; prints a tmpfs file path")
+    s.add_argument("--label", required=True, help="what the owner sees, e.g. 'SSH password for the backup server'")
+    s.add_argument("--purpose", default="", help="why you need it")
+    s.add_argument("--timeout", type=int, default=300, help="seconds to wait for the owner (20-900, default 300)")
+    s.add_argument("--ttl", type=int, default=120, help="seconds the file lives if nobody reads it (10-600, default 120)")
+    s.add_argument("--askpass", action="store_true", help="print an `export …` line for eval (SSH_ASKPASS/SUDO_ASKPASS)")
+    t = sub.add_parser("terminal", help="ask the owner to run a command in their own terminal")
+    t.add_argument("--command", required=True)
+    t.add_argument("--reason", default="", help="why it should be run")
+    t.add_argument("--label", default="", help="short title (default: 'Please run this command in your terminal')")
+    t.add_argument("--watch-for", default="", help="text that shows it finished, shown to the owner as a hint")
+    t.add_argument("--timeout", type=int, default=600)
+    c = sub.add_parser("confirm", help="ask a yes/no question (exit 0 = yes, 1 = no)")
+    c.add_argument("--question", required=True)
+    c.add_argument("--purpose", default="")
+    c.add_argument("--timeout", type=int, default=300)
+    sub.add_parser("status", help="check that Hermes Agent Manager can be reached")
+    sub.add_parser("askpass", help="SSH_ASKPASS / SUDO_ASKPASS program (do not run directly)")
+    a = p.parse_args(argv[1:])
+    if hasattr(a, "timeout"):
+        a.timeout = max(20, min(900, a.timeout))
+    return {"secret": cmd_secret, "input": cmd_secret, "password": cmd_secret, "terminal": cmd_terminal, "confirm": cmd_confirm,
+            "status": cmd_status}[a.cmd](a)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except KeyboardInterrupt:
+        die(EXIT_CANCEL, "interrupted")

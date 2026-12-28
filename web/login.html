@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#262624">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign in</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="/assets/manifest.webmanifest">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/js/login.js"></script>
+</head>
+<body>
+  <main class="login">
+    <form id="form" class="card">
+      <h1 id="name">Hermes Agent Manager</h1>
+      <p id="note" class="muted">Loading…</p>
+      <input type="text" name="username" value="owner" autocomplete="username" hidden>
+      <label id="code-field" hidden>Setup code
+        <input id="code" class="input" autocomplete="off" spellcheck="false" maxlength="100">
+      </label>
+      <label id="field" hidden><span id="label">Password</span>
+        <input id="password" class="input" type="password" autocomplete="current-password" maxlength="200" required>
+      </label>
+      <label id="again-field" hidden>Same password again
+        <input id="again" class="input" type="password" autocomplete="new-password" maxlength="200">
+      </label>
+      <button id="go" class="btn primary" type="submit" hidden>Sign in</button>
+      <p id="error" role="alert"></p>
+    </form>
+  </main>
+  <noscript>This app needs JavaScript.</noscript>
+</body>
+</html>

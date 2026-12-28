@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#262624">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <title>Hermes Agent Manager</title>
+  <link rel="icon" href="/assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/assets/icon-192.png">
+  <link rel="manifest" href="/assets/manifest.webmanifest" crossorigin="use-credentials">
+  <link rel="stylesheet" href="/assets/app.css">
+  <script type="module" src="/assets/js/app.js"></script>
+</head>
+<body>
+  <div id="app" class="app" aria-busy="true">
+    <header class="topbar" id="topbar"></header>
+    <nav class="rail" id="rail" aria-label="Primary"></nav>
+    <aside class="listcol" id="listcol" aria-label="List"></aside>
+    <main class="main" id="main" tabindex="-1"></main>
+    <nav class="bottomnav" id="bottomnav" aria-label="Primary"></nav>
+  </div>
+  <div id="overlay-root"></div>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript>This app needs JavaScript.</noscript>
+</body>
+</html>
