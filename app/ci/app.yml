@@ -1,0 +1,63 @@
+# Checks the app and builds it for every platform. Copy to .github/workflows/app.yml to use it.
+# Nothing is signed for a store and nothing is published: the results are files of the workflow run.
+name: app
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+defaults:
+  run:
+    working-directory: app
+env:
+  FLUTTER_VERSION: 3.50.4
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: >
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld cmake ninja-build pkg-config
+          libgtk-3-dev liblzma-dev libasound2-dev libsecret-1-dev libjsoncpp-dev
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build linux --release
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: app/build/linux/x64/release/bundle }
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build apk --release
+      - uses: actions/upload-artifact@v4
+        with: { name: android, path: app/build/app/outputs/flutter-apk/app-release.apk }
+  apple:
+    # Uses your own Mac, registered as a runner of the repository. GitHub's rented Macs would be "macos-15".
+    runs-on: [self-hosted, macOS, ARM64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build macos --release
+      - run: flutter build ios --release --no-codesign
+      - run: ditto -c -k --keepParent build/macos/Build/Products/Release/*.app macos.zip
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: app/macos.zip }
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: "${{ env.FLUTTER_VERSION }}", cache: true }
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: app/build/windows/x64/runner/Release }

@@ -1,0 +1,302 @@
+/// A small stand-in for the Hermes Agent Manager server, speaking the client API of docs/API.md.
+/// Used by the tests, and by `dart run tool/fake_server.dart` to try the app without Hermes.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+typedef J = Map<String, dynamic>;
+
+class FakeServer {
+  FakeServer._(this._http, {required this.speed}) {
+    _http.listen((r) => unawaited(_handle(r).catchError((Object _) {})));
+  }
+
+  static Future<FakeServer> start({int port = 0, Duration speed = const Duration(milliseconds: 15)}) async =>
+      FakeServer._(await HttpServer.bind(InternetAddress.loopbackIPv4, port), speed: speed);
+
+  static const password = 'demo-password';
+  static const token = 'hamt_demo';
+
+  /// The token that is valid now; a password change replaces it.
+  String current = token;
+
+  final HttpServer _http;
+
+  /// Pause between streamed pieces.
+  final Duration speed;
+
+  int get port => _http.port;
+  String get address => 'http://127.0.0.1:$port';
+
+  final sockets = <WebSocket>[];
+
+  /// Every socket operation received, for assertions.
+  final ops = <J>[];
+
+  /// Bodies of POST requests by path.
+  final posts = <String, List<J>>{};
+
+  /// What speech to text answers, in order; then the last one again.
+  List<String> transcripts = ['What is on my list today?'];
+  int transcribed = 0;
+  final spoken = <String>[];
+  String fishKey = '';
+  String fishVoice = '';
+  int _nextRow = 100;
+  int _receipt = 0;
+  bool tokenValid = true;
+
+  final prompts = <String, List<J>>{};
+  final rows = <String, List<J>>{
+    'chat-atlas': [
+      {'id': 1, 'role': 'user', 'kind': 'user', 'text': 'Good morning', 'ts': 1767250000.0},
+      {'id': 2, 'role': 'assistant', 'kind': 'assistant', 'ts': 1767250005.0,
+        'text': 'Good morning. **Two** things are waiting:\n\n- the weekly report\n- a backup check',
+        'tool_calls': [{'id': 't0', 'name': 'calendar.list', 'args': '{"day": "today"}'}]},
+      {'id': 3, 'role': 'tool', 'kind': 'tool_result', 'tool_call_id': 't0', 'text': '2 entries'},
+    ],
+    'chat-nova': [],
+  };
+
+  static const _agents = {'atlas': 'Atlas', 'nova': 'Nova'};
+
+  Future<void> close() async {
+    for (final s in sockets.toList()) {
+      unawaited(s.close());
+    }
+    await _http.close(force: true);
+  }
+
+  void _add(WebSocket s, J message) {
+    try {
+      s.add(jsonEncode(message));
+    } on StateError {
+      // The client has just gone.
+    }
+  }
+
+  void push(J message) {
+    for (final s in sockets) {
+      _add(s, message);
+    }
+  }
+
+  Future<void> _handle(HttpRequest r) async {
+    final path = r.uri.path, q = r.uri.queryParameters;
+    final res = r.response;
+    void json(Object body, [int status = 200]) {
+      res
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(body));
+      unawaited(res.close());
+    }
+
+    if (path == '/healthz') return json({'ok': true, 'app': 'hermes-agent-manager', 'version': '0.1.0', 'api': 1});
+    if (path == '/api/token') {
+      final b = jsonDecode(await utf8.decodeStream(r)) as J;
+      return b['password'] == password
+          ? json({'token': token, 'token_type': 'Bearer', 'id': 'x'})
+          : json({'error': 'Wrong password.'}, 403);
+    }
+    if (!tokenValid || r.headers.value('authorization') != 'Bearer $current') return json({'error': 'Sign in first.'}, 401);
+    if (path == '/ws') {
+      final ws = await WebSocketTransformer.upgrade(r);
+      sockets.add(ws);
+      ws.add(jsonEncode({'type': 'gateway', 'connected': true}));
+      ws.listen((d) => unawaited(_op(ws, jsonDecode(d as String) as J)), onDone: () => sockets.remove(ws));
+      return;
+    }
+    if (path == '/api/live/transcribe') {
+      final wav = await r.fold(BytesBuilder(), (b, d) => b..add(d));
+      if (utf8.decode(wav.toBytes().sublist(0, 4), allowMalformed: true) != 'RIFF') return json({'error': 'not a WAV'}, 400);
+      final t = transcripts[math.min(transcribed++, transcripts.length - 1)];
+      return json({'ok': true, 'transcript': t, 'ms': 5});
+    }
+    if (r.method == 'POST') {
+      final body = jsonDecode(await utf8.decodeStream(r)) as J;
+      (posts[path] ??= []).add(body);
+      switch (path) {
+        case '/api/live/speak':
+          spoken.add(body['text'] as String);
+          res.headers
+            ..set('X-Sample-Rate', '24000')
+            ..set('X-Voice-Engine', 'fish')
+            ..contentType = ContentType.binary;
+          final pcm = _tone(0.3 + (body['text'] as String).length * 0.045);
+          // Odd pieces on purpose: the client has to put samples back together.
+          for (var i = 0; i < pcm.length; i += 4801) {
+            res.add(pcm.sublist(i, math.min(i + 4801, pcm.length)));
+            await res.flush();
+          }
+          return unawaited(res.close());
+        case '/api/password':
+          if (body['current'] != password) return json({'error': 'Wrong password.'}, 403);
+          current = 'hamt_new';
+          for (final s in sockets.toList()) {
+            unawaited(s.close(4401, 'signed out'));
+          }
+          return json({'ok': true, 'token': current});
+        case '/api/live/session':
+          return json({'ok': true, 'profile': body['profile'], 'session_id': 'chat-${body['profile']}', 'created': false});
+        case '/api/chat/new':
+          final id = 'new-${++_receipt}';
+          rows[id] = [];
+          return json({'ok': true, 'profile': body['profile'], 'session_id': id});
+        case '/api/chat/attach':
+          return json({'handle': 'h${++_receipt}', 'name': body['filename']});
+        case '/api/chat/document':
+          return json({'line': "[The user sent a document: '${body['filename']}'.]", 'name': body['filename']});
+        case '/api/chat/voice':
+          final sid = body['session_id'] as String, sub = 'v${++_receipt}';
+          unawaited(_turn(body['profile'] as String, sid, '"This is a voice note"', sub, voice: true));
+          return json({'ok': true, 'transcript': 'This is a voice note',
+            'receipt': {'submission_id': sub, 'admission_id': 'a$sub', 'status': 'started'}});
+        case '/api/settings/fish-key':
+          fishKey = body['key'] as String;
+          return json({'ok': true});
+        case '/api/settings/fish-test':
+          return json({'ok': fishKey.startsWith('good'), 'error': 'key refused', 'ms': 200});
+        case '/api/settings':
+          final v = body['voice'];
+          if (v is Map && v['fish_voice'] is String) fishVoice = v['fish_voice'] as String;
+          return json(_settings());
+      }
+      return json({'ok': true});
+    }
+    switch (path) {
+      case '/api/bootstrap':
+        return json({
+          'app': 'hermes-agent-manager', 'version': '0.1.0', 'api': 1, 'name': 'Demo',
+          'agents': [
+            for (final a in _agents.entries)
+              {'id': a.key, 'label': a.value, 'chat': {'id': 'chat-${a.key}', 'source': 'telegram', 'title': 'Main chat'}},
+          ],
+          'platforms': {'telegram': 'Telegram'},
+          'voice': {'ready': true, 'engine': 'fish', 'local': true},
+          'bridge': {'connected': true, 'error': null},
+        });
+      case '/api/hermes/sessions':
+        return json({'sessions': [
+          for (final a in _agents.keys)
+            {'id': 'chat-$a', 'profile': a, 'source': 'telegram', 'title': 'Main chat', 'last_at': 1767250005.0,
+              'message_count': rows['chat-$a']!.length, 'chat_pinned': true,
+              if (rows['chat-$a']!.isNotEmpty) 'last_message': {'role': 'assistant', 'text': 'Two things are waiting'}},
+          {'id': 'old-1', 'profile': 'atlas', 'source': 'cli', 'title': 'Trip planning', 'last_at': 1767150005.0,
+            'message_count': 8, 'ended_at': 1767150009.0},
+          {'id': 'run-1', 'profile': 'atlas', 'source': 'cron', 'title': 'Nightly check', 'last_at': 1767200000.0,
+            'message_count': 3, 'machine': true},
+        ], 'pinned': <String, String>{}});
+      case '/api/hermes/session':
+        final id = q['id']!;
+        return json({'id': id, 'title': 'Main chat', 'can_send': id != 'old-1', 'ended_at': id == 'old-1' ? 1.0 : null});
+      case '/api/hermes/messages':
+        final after = int.parse(q['after_id'] ?? '0');
+        return json({'rows': [for (final r in rows[q['id']] ?? <J>[]) if ((r['id'] as int) > after) r], 'has_more': false});
+      case '/api/owner-input':
+        return json({'pending': <J>[]});
+      case '/api/settings':
+        return json(_settings());
+      case '/api/settings/fish-voices':
+        return json({'voices': [
+          {'id': '0' * 32, 'title': 'Calm narrator', 'languages': ['en'], 'mine': false},
+          {'id': '1' * 32, 'title': 'Bright guide', 'languages': ['en', 'de'], 'mine': true},
+        ]});
+      case '/api/devices':
+        return json({'devices': [{'id': 'x', 'client': 'Linux app', 'current': true, 'used': 1767250005.0}]});
+    }
+    return json({'error': 'not found'}, 404);
+  }
+
+  J _settings() => {
+        'name': 'Demo',
+        'agents': {for (final a in _agents.entries) a.key: {'label': a.value, 'fish_voice': ''}},
+        'voice': {'engine': 'auto', 'fish_voice': fishVoice, 'piper_voice': '',
+          'fish_key': {'set': fishKey.isNotEmpty, 'source': 'app'}},
+        'stt': {'model': 'base', 'models': ['tiny', 'base', 'small']},
+        'options': {'engines': ['auto', 'fish', 'piper'],
+          'piper_voices': [{'id': 'demo-voice', 'label': 'Demo voice', 'installed': false}]},
+      };
+
+  Uint8List _tone(double seconds) {
+    final n = (24000 * seconds).round(), d = ByteData(n * 2);
+    for (var i = 0; i < n; i++) {
+      final fade = math.min(1.0, math.min(i, n - i) / 600);
+      d.setInt16(i * 2, (math.sin(2 * math.pi * 220 * i / 24000) * 6000 * fade).round(), Endian.little);
+    }
+    return d.buffer.asUint8List();
+  }
+
+  // ---------------------------------------------------------------------------------------- live socket
+
+  J _stateOf(String sid, {bool running = false}) => {'running': running, 'pending': <J>[], 'prompts': prompts[sid] ?? <J>[]};
+
+  void event(String profile, String sid, String type, J payload, {bool running = true}) => push({
+        'type': 'event', 'profile': profile, 'session_id': sid,
+        'event': {'type': type, 'payload': payload}, 'state': _stateOf(sid, running: running),
+      });
+
+  void store(String profile, String sid, J row) {
+    final r = {'id': _nextRow++, 'ts': DateTime.now().millisecondsSinceEpoch / 1000, ...row};
+    rows[sid]!.add(r);
+    push({'type': 'rows', 'profile': profile, 'session_id': sid, 'rows': [r]});
+  }
+
+  Future<void> _op(WebSocket ws, J m) async {
+    ops.add(m);
+    final op = m['op'], profile = '${m['profile']}', sid = '${m['session_id']}';
+    void ack([J more = const {}]) => _add(ws, {'type': 'ack', 'nonce': m['nonce'], 'ok': true, 'op': op, ...more});
+    void refuse(String why) =>
+        _add(ws, {'type': 'ack', 'nonce': m['nonce'], 'ok': false, 'op': op, 'error': why});
+    switch (op) {
+      case 'watch':
+        _add(ws, {'type': 'watch', 'profile': profile, 'session_id': sid, 'attached': true, 'error': null,
+          ..._stateOf(sid)});
+      case 'send' || 'live_send' || 'steer':
+        if (op == 'live_send' && (prompts[sid] ?? []).isNotEmpty) return refuse('Tap the card first.');
+        final sub = 's${++_receipt}';
+        ack({'receipt': {'submission_id': sub, 'admission_id': 'a$sub', 'status': 'started'}, 'steer': {'mode': 'sent'}});
+        await _turn(profile, sid, '${m['text']}', sub);
+      case 'respond':
+        ack();
+        prompts[sid] = [];
+        event(profile, sid, 'approval.settled', {'prompt_id': m['prompt_id']});
+        await _reply(profile, sid, m['answer'] == 'deny' ? 'Understood. I left it alone.' : 'Done. The check has finished.');
+      default:
+        ack();
+    }
+  }
+
+  Future<void> _turn(String profile, String sid, String text, String sub, {bool voice = false}) async {
+    await Future<void>.delayed(speed);
+    store(profile, sid, {'role': 'user', 'kind': 'user', 'submission_id': sub,
+      'text': voice ? '$text\n[Voice note sent from the web app]' : text,
+      if (voice) 'voice': {'id': 'f' * 32, 'kind': 'in', 'transcript': 'This is a voice note', 'duration': 2.0}});
+    event(profile, sid, 'message.start', {});
+    if (text.contains('backup')) {
+      prompts[sid] = [{'kind': 'approval', 'prompt_id': 'p1', 'command': 'backup --check',
+        'description': 'Run the backup check', 'choices': ['once', 'deny']}];
+      event(profile, sid, 'approval.request', prompts[sid]!.first);
+      return;
+    }
+    event(profile, sid, 'tool.start', {'tool_id': 't$sub', 'name': 'notes.search'});
+    await Future<void>.delayed(speed * 10);
+    event(profile, sid, 'tool.complete', {'tool_id': 't$sub', 'name': 'notes.search'});
+    store(profile, sid, {'role': 'assistant', 'kind': 'assistant', 'text': '',
+      'tool_calls': [{'id': 't$sub', 'name': 'notes.search', 'args': '{}'}]});
+    await _reply(profile, sid, 'You have two things today. First the weekly report. Then the backup check at five.');
+  }
+
+  Future<void> _reply(String profile, String sid, String full) async {
+    for (final w in full.split(RegExp('(?<= )'))) {
+      event(profile, sid, 'message.delta', {'text': w});
+      await Future<void>.delayed(speed);
+    }
+    event(profile, sid, 'message.complete', {'text': full, 'status': 'complete'}, running: false);
+    store(profile, sid, {'role': 'assistant', 'kind': 'assistant', 'text': full});
+  }
+}

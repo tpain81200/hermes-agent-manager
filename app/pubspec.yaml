@@ -1,0 +1,40 @@
+name: hermes_agent_manager
+description: "Talk to your Hermes agents from phones and computers."
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: ^1.1.0
+  record: ^7.2.0
+  flutter_soloud: ^5.6.1
+  file_selector: ^1.1.0
+  flutter_secure_storage: ^11.2.0
+  shared_preferences: ^2.5.6
+  flutter_markdown_plus: ^2.0.2
+  wakelock_plus: ^1.8.2
+  http: ^1.7.0
+  url_launcher: ^6.3.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+flutter:
+  uses-material-design: true
+
+flutter_launcher_icons:
+  image_path: assets/icon.png
+  android: true
+  adaptive_icon_background: "#26231F"
+  adaptive_icon_foreground: assets/icon_foreground.png
+  ios: true
+  remove_alpha_ios: true
+  macos:
+    generate: true
+    image_path: assets/icon_macos.png
+  windows:
+    generate: true
