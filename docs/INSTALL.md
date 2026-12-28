@@ -37,11 +37,14 @@ Everything has a default, and most things are in Settings. What must be known be
 | `HAM_CLAUDE_DIR` | `~/.claude` | |
 | `HAM_CLAUDE_BIN`, `HAM_HERMES_BIN` | found on the PATH | |
 | `HAM_DATA_DIR`, `HAM_BACKUP_DIR` | `data`, `backups` | |
+| `HAM_IMPORT_STORAGE` | | prefix of the browser preferences an earlier app kept on the same address, taken over once |
 | `HAM_ALLOW_WRITES` | `1` | `0`: no changes to skills, memory, jobs or settings |
 | `HAM_TERMINAL_URL` | | your web terminal, offered when an agent asks you to run a command |
 | `HAM_GATEWAY_UNIT`, `HAM_GATEWAY_LABEL` | `hermes-gateway`, `ai.hermes.gateway` | service name of Hermes, for the status only |
 | `HAM_SERVICE_NAME` | `hermes-agent-manager` | |
 | `HAM_PYTHON` | newest found | |
+
+Your own app icon: put `icon.svg`, `icon-192.png` and `icon-512.png` in `icons/` in the data folder.
 
 ## Voices
 

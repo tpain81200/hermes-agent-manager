@@ -248,6 +248,15 @@ export const storage = {
   get(k, d) { try { const v = localStorage.getItem('ham.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('ham.' + k, JSON.stringify(v)); } catch { /* ignore */ } },
 };
+/** Once per browser: take over the preferences an earlier app on this address kept under another prefix. */
+export function importStorage(prefix) {
+  if (!prefix || storage.get('imported', null)) return false;
+  try {
+    for (const k of Object.keys(localStorage)) if (k.startsWith(`${prefix}.`)) localStorage.setItem('ham.' + k.slice(prefix.length + 1), localStorage.getItem(k));
+  } catch { return false; }
+  storage.set('imported', prefix);
+  return true;
+}
 
 /** Keyed DOM reconciliation: make parent's children match `items` (in order) while reusing nodes.
  *  items: [{ key, sig, render: () => Node, update?: (node) => void }]

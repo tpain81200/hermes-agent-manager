@@ -24,7 +24,7 @@ import psutil
 import yaml
 
 from . import config, platforms
-from .fsutil import WriteError, atomic_write, backup, confined, move_to_backup
+from .fsutil import WriteError, atomic_write, backup, backup_name, confined, move_to_backup
 from .redact import redact_text, redact_tree
 
 SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -265,7 +265,7 @@ def write_skill(profile: str, rel: str, content: str, base_sha: str | None, *, d
         return {"ok": True, "changed": False}
     saved = backup(path, f"{profile}-skill-{rel.replace('/', '__')}")
     atomic_write(path, content)
-    return {"ok": True, "changed": True, "backup": str(saved.relative_to(config.APP_DIR)) if saved else None,
+    return {"ok": True, "changed": True, "backup": backup_name(saved),
             "sha256": sha(content)}
 
 
@@ -327,7 +327,7 @@ def delete_skill(profile: str, rel: str, base_sha: str | None) -> dict:
         raise WriteError("the skill changed on disk since you opened it; reload first", 409)
     # Never destroy: the whole skill folder is moved into the backups folder.
     dest = move_to_backup(skill_dir, f"{profile}-skill-{rel.replace('/', '__')[:-9]}")
-    return {"ok": True, "moved_to": str(dest.relative_to(config.APP_DIR))}
+    return {"ok": True, "moved_to": backup_name(dest)}
 
 
 # --------------------------------------------------------------------------------------------
@@ -420,7 +420,7 @@ def write_memory(profile: str, target: str, content: str, base_sha: str | None, 
             raise WriteError("the file changed while saving; reload", 409)
         saved = backup(path, f"{profile}-memory-{MEMORY_FILES[target]}")
         atomic_write(path, content if content.endswith("\n") or not content else content)
-    return {**result, "ok": True, "backup": str(saved.relative_to(config.APP_DIR)) if saved else None,
+    return {**result, "ok": True, "backup": backup_name(saved),
             "sha256": sha(content)}
 
 

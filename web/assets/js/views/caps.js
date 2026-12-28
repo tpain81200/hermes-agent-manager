@@ -88,7 +88,8 @@ async function viewOverview(ctx) {
     return c;
   };
   const en = d.skills.filter(s => s.enabled).length;
-  const chatPlat = Object.keys(d.platform_toolsets).find(p => app.platforms[p]) || 'cli';
+  const used = state.status?.gateway?.chat?.[ctx.profile]?.platform; // the chat app this agent is really on
+  const chatPlat = d.platform_toolsets[used] ? used : Object.keys(d.platform_toolsets).find(p => app.platforms[p]) || 'cli';
   const sig = d.platform_toolsets[chatPlat]?.enabled || [];
   const plats = d.messaging.filter(p => p.enabled || p.configured);
   const p = ctx.profile;
@@ -309,7 +310,8 @@ async function viewToolsets(ctx) {
   errs(ctx, d);
   ctx.sub.append('Which tool groups the agent gets on each platform. Saved through Hermes’ config API.');
   const meta = new Map(d.toolsets.map(t => [t.name, t]));
-  const plats = Object.keys(d.platform_toolsets).sort((a, b) => (app.platforms[a] && !app.platforms[b] ? -1 : app.platforms[b] && !app.platforms[a] ? 1 : a === 'cron' ? -1 : b === 'cron' ? 1 : a.localeCompare(b)));
+  const used = state.status?.gateway?.chat?.[ctx.profile]?.platform;
+  const plats = Object.keys(d.platform_toolsets).sort((a, b) => (a === used ? -1 : b === used ? 1 : app.platforms[a] && !app.platforms[b] ? -1 : app.platforms[b] && !app.platforms[a] ? 1 : a === 'cron' ? -1 : b === 'cron' ? 1 : a.localeCompare(b)));
   for (const plat of plats) {
     const cfg = d.platform_toolsets[plat];
     if (!cfg.known.length && cfg.enabled.every(x => x.startsWith('hermes-'))) continue;

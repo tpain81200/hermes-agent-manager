@@ -3,7 +3,7 @@ import { el, icon, clear, reconcile, morphChildren, api, toast, timeShort, timeO
   copyButton, avatarFor, skeletonList, emptyState, storage, platformLabel } from '../util.js';
 import { renderMarkdown } from '../md.js';
 import { confirmDialog, promptDialog } from '../ui.js';
-import { VoiceRecorder, voiceNote, voiceSupported, voiceUnsupportedReason, unquoteTranscript, VOICE_MARKER, autoPlayer } from '../voice.js';
+import { VoiceRecorder, voiceNote, voiceSupported, voiceUnsupportedReason, unquoteTranscript, VOICE_MARKER, VOICE_MARKER_RE, autoPlayer } from '../voice.js';
 import { registerDropTarget } from '../dropzone.js';
 import { state, go, live, on, setPref, refreshBoot } from '../app.js';
 import { mountFor as mountOwnerInput } from '../owner_input.js';
@@ -282,7 +282,7 @@ function subTree(parent, children, sel) {
     const list = el('div', { class: 'sub-list' });
     for (const c of visible.sort((a, b) => (b.last_at || 0) - (a.last_at || 0))) {
       const hidden = !!state.prefs.hidden?.[prefKey(c)];
-      const title = (c.title || 'Sub-agent').replace(/^Subagent:\s*/, '').replace(/^NAME:\s*/i, '');
+      const title = (c.title || 'Sub-agent').replace(/^Subagent:\s*/, '').replace(/^(NAME|[A-Z]+-ROLE):\s*/i, '');
       list.append(el('a', { class: `item ${sel === `${c.profile}:${c.id}` ? 'selected' : ''}`, href: `#/chats/${c.profile}/${encodeURIComponent(c.id)}`, title },
         el('span', { class: 'lead' }, el('span', { class: `dot ${!c.ended_at ? 'green pulse' : hidden ? 'grey' : 'grey'}` })),
         el('span', { class: 't', text: title }),
@@ -588,7 +588,7 @@ class ChatView {
     this._headSig = headSig;
     const label = profLabel(this.profile);
     const isChat = !!m.chat_platform, plat = platformLabel(m.source);
-    const saGoal = m.source === 'subagent' ? (m.subagent?.goal || '').split('\n')[0].replace(/^(Read-only job:|CONTEXT:|NAME:)\s*/i, '') : '';
+    const saGoal = m.source === 'subagent' ? (m.subagent?.goal || '').split('\n')[0].replace(/^(Read-only job:|CONTEXT:|NAME:|[A-Z]+-ROLE:)\s*/i, '') : '';
     this.titleEl.textContent = isChat && m.main ? `${label}` : saGoal ? `Sub-agent · ${saGoal.slice(0, 90)}` : (m.title || `${label} · ${platformLabel(m.source)} session`);
     clear(this.subEl);
     if (isChat) {
@@ -861,7 +861,7 @@ class ChatView {
       const tr = unquoteTranscript(text);
       for (const a of audio) bubble.append(mediaNode(this.profile, this.sid, r.id, a, tr));
       text = ''; media = media.filter(x => !audio.includes(x));
-    } else if (text.includes(VOICE_MARKER)) {
+    } else if (VOICE_MARKER_RE.test(text)) {
       bubble.append(voiceNote({ src: '', label: 'Voice note · web', transcript: unquoteTranscript(text), onMissing: 'Recording not stored here' }));
       text = '';
     }
@@ -1398,7 +1398,7 @@ const SA_STATUS = { running: ['running', 'green pulse'], finished: ['finished', 
 function subagentCard(profile, parentId, x, onChange, redraw, inline) {
   const [label, dot] = SA_STATUS[x.status] || [x.status || 'unknown', 'grey'];
   const card = el('div', { class: 'subagent-card', style: inline ? { margin: '0 0 16px' } : null });
-  card.append(el('div', { class: 'sa-head' }, el('span', { class: `dot ${dot}` }), el('strong', { text: inline ? 'Sub-agent' : ((x.goal || x.title || 'Sub-agent').split('\n')[0].replace(/^(Subagent:|Read-only job:|CONTEXT:|NAME:)\s*/i, '').slice(0, 70) || 'Sub-agent') }),
+  card.append(el('div', { class: 'sa-head' }, el('span', { class: `dot ${dot}` }), el('strong', { text: inline ? 'Sub-agent' : ((x.goal || x.title || 'Sub-agent').split('\n')[0].replace(/^(Subagent:|Read-only job:|CONTEXT:|NAME:|[A-Z]+-ROLE:)\s*/i, '').slice(0, 70) || 'Sub-agent') }),
     el('span', { class: `tag ${x.status === 'failed' ? 'red' : x.status === 'interrupted' ? 'amber' : x.status === 'running' ? 'running' : ''}`, text: label }),
     x.background ? el('span', { class: 'tag', text: 'background' }) : null, x.model ? el('span', { class: 'faint mono', style: { fontSize: '11px' }, text: x.model }) : null,
     x.live && x.last_tool ? el('span', { class: 'faint', style: { fontSize: '11.5px' }, text: `· ${x.tool_count || 0} tools · last ${x.last_tool}` }) : null));

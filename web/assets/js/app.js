@@ -1,5 +1,5 @@
 // App shell: state, router, live socket, top status strip, rail / bottom nav, palette, shortcuts.
-import { el, icon, clear, api, morphChildren, toast, storage, TZ, duration, ago, app as info, setAppInfo, platformLabel } from './util.js';
+import { el, icon, clear, api, morphChildren, toast, storage, TZ, duration, ago, app as info, importStorage, setAppInfo, platformLabel } from './util.js';
 import { openPalette, isOverlayOpen } from './ui.js';
 import * as home from './views/home.js';
 import * as livePage from './views/live.js';
@@ -287,6 +287,7 @@ async function boot() {
   try {
     state.boot = await api('/api/bootstrap');
     setAppInfo(state.boot); TZ.zone = state.boot.timezone || 'UTC';
+    if (importStorage(state.boot.import_storage)) setTheme(storage.get('theme', 'dark'));
     state.gatewayConnected = !!state.boot.bridge?.connected;
   } catch (e) {
     clear(document.getElementById('main')).append(el('div', { class: 'empty' }, el('div', { class: 'big' }, icon('alert')), el('h3', { text: 'Can’t reach the server' }), el('p', { text: e.message })));

@@ -143,6 +143,7 @@ async def api_bootstrap(request):
         "allow_writes": config.ALLOW_WRITES,
         "bridge": bridge.status(),
         "home": str(config.HOME),
+        "import_storage": config.IMPORT_STORAGE,
     })
 
 
@@ -837,6 +838,12 @@ async def manifest(request):
     return web.json_response(data, content_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
 
+async def icon(request):
+    """The app icon: the owner's own file in data/icons/ when there is one."""
+    own = config.DATA_DIR / "icons" / request.match_info["name"]
+    return web.FileResponse(own if own.is_file() else config.WEB_DIR / "assets" / request.match_info["name"])
+
+
 async def index(request):
     resp = web.FileResponse(config.WEB_DIR / "index.html")
     resp.headers["Cache-Control"] = "no-cache"
@@ -916,6 +923,7 @@ def make_app(port: int | None = None) -> web.Application:
     r.add_get("/api/agentline", api_agentline)
     r.add_get("/api/agentline/{pair}", api_agentline_pair)
     r.add_get("/assets/manifest.webmanifest", manifest)
+    r.add_get(r"/assets/{name:icon(-192\.png|-512\.png|\.svg)}", icon)
     r.add_static("/assets/", config.WEB_DIR / "assets", show_index=False, follow_symlinks=False)
     routes_extra.register(app)
     routes_claude_live.register(app)

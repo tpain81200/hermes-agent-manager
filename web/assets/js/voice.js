@@ -2,6 +2,7 @@
 import { el, icon, clear } from './util.js';
 
 export const VOICE_MARKER = '[Voice note sent from the web app]';
+export const VOICE_MARKER_RE = /\[Voice note sent from the (?:\w+ )?web app\]/; // also as earlier versions wrote it
 const SPEEDS = [1, 1.25, 1.5, 2];
 
 export function voiceSupported() {
@@ -195,7 +196,7 @@ export function voiceNote({ src, label, transcript, onMissing, duration }) {
 
 /** Strip Hermes' note format: '"<transcript>"' -> transcript. */
 export function unquoteTranscript(text) {
-  const t = String(text || '').replace(VOICE_MARKER, '').trim();
+  const t = String(text || '').replace(VOICE_MARKER_RE, '').trim();
   const m = t.match(/^"([\s\S]*)"$/);
   return (m ? m[1] : t).trim();
 }

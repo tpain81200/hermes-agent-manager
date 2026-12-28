@@ -611,7 +611,7 @@ class GatewayBridge:
 
     async def probe(self) -> dict:
         """Read-only self-test used by /api/bridge/selftest (no prompt is posted)."""
-        out = {"connected": self.connected, "capabilities_count": len(self.capabilities)}
+        out = {"connected": self.connected, "capabilities_count": len(self.status()["capabilities"])}
         if not self.connected:
             return out
         for profile in config.AGENT_PROFILES:

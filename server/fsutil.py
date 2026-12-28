@@ -55,6 +55,11 @@ def backup(src: Path, label: str) -> Path | None:
     return dest
 
 
+def backup_name(dest: Path | None) -> str | None:
+    """How a backup is called in answers: its path below the backups folder, which can be anywhere."""
+    return f"backups/{dest.relative_to(config.BACKUP_DIR)}" if dest else None
+
+
 def atomic_write(path: Path, text: str, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if mode is None:

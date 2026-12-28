@@ -1048,7 +1048,7 @@ def remote_on(run: dict | None, summary: dict) -> bool:
 def rename_session(sid: str, project: str, title: str, claude_dir: Path | None = None) -> dict:
     """Set the title the way Claude Code stores it: append a {"type":"custom-title"} line to the transcript
     (and update <id>/custom-title.json when that sidecar exists). Backups go to the backups folder first."""
-    from .fsutil import atomic_write, backup
+    from .fsutil import atomic_write, backup, backup_name
     title = " ".join(str(title or "").split())
     if not title or len(title) > TITLE_MAX:
         raise MoveError(f"title must be 1–{TITLE_MAX} characters")
@@ -1082,7 +1082,7 @@ def rename_session(sid: str, project: str, title: str, claude_dir: Path | None =
         atomic_write(side, json.dumps(data), mode=0o664)
     with _cache_lock:
         _summary_cache.pop(str(path), None)
-    return {"ok": True, "id": sid, "title": title, "backups": [str(b.relative_to(config.APP_DIR)) for b in saved if b]}
+    return {"ok": True, "id": sid, "title": title, "backups": [backup_name(b) for b in saved if b]}
 
 
 def delete_session(sid: str, project: str, confirm_text: str, claude_dir: Path | None = None) -> dict:

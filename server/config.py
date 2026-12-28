@@ -41,6 +41,9 @@ CRONTAB_FILE = Path(os.environ.get("HAM_CRONTAB_FILE", "/run/hermes-agent-manage
 # Allow mutation features (skills/memory edits, archive/restore). Set to 0 for a read-only deployment.
 ALLOW_WRITES = os.environ.get("HAM_ALLOW_WRITES", "1") not in ("0", "false", "no")
 
+# Prefix of the browser preferences (localStorage) an earlier app kept on the same address: taken over once per browser.
+IMPORT_STORAGE = re.sub(r"[^A-Za-z0-9_-]", "", os.environ.get("HAM_IMPORT_STORAGE", ""))
+
 PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
 
