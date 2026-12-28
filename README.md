@@ -9,6 +9,47 @@ installation. It runs next to Hermes on Linux or macOS, for one owner, with a pa
 - **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
 - **The rest**: scheduled jobs, skills, memory, logs, toolsets and plugins, agent-to-agent conversations, Claude Code sessions.
 
+## Screenshots
+
+Demo data only.
+
+### Web app on a computer
+
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/screenshots/web-desktop-home.png" width="420" alt="Home, with a Live call one tap away"><br>Home, with a Live call one tap away</td>
+<td align="center" valign="top"><img src="docs/screenshots/web-desktop-chat.png" width="420" alt="A chat, shared with the chat app"><br>A chat, shared with the chat app</td>
+</tr>
+<tr>
+<td align="center" valign="top"><img src="docs/screenshots/web-desktop-live.png" width="420" alt="A Live call"><br>A Live call</td>
+<td align="center" valign="top"><img src="docs/screenshots/web-desktop-voice.png" width="420" alt="Voice settings"><br>Voice settings</td>
+</tr>
+</table>
+
+### Web app on a phone
+
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/screenshots/web-phone-home.png" width="200" alt="Home"><br>Home</td>
+<td align="center" valign="top"><img src="docs/screenshots/web-phone-chat.png" width="200" alt="Chat"><br>Chat</td>
+<td align="center" valign="top"><img src="docs/screenshots/web-phone-live.png" width="200" alt="Live call"><br>Live call</td>
+<td align="center" valign="top"><img src="docs/screenshots/web-phone-voice.png" width="200" alt="Voice settings"><br>Voice settings</td>
+</tr>
+</table>
+
+### Flutter app
+
+Linux build in a phone-sized window.
+
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/screenshots/app-home.png" width="200" alt="Agents"><br>Agents</td>
+<td align="center" valign="top"><img src="docs/screenshots/app-chat.png" width="200" alt="Chat"><br>Chat</td>
+<td align="center" valign="top"><img src="docs/screenshots/app-live.png" width="200" alt="Live call"><br>Live call</td>
+<td align="center" valign="top"><img src="docs/screenshots/app-settings.png" width="200" alt="Settings"><br>Settings</td>
+</tr>
+</table>
+
 ## Install
 
 You need a working Hermes with its gateway running, and Python 3.12 or newer (the one Hermes brings along is used when it is there).
