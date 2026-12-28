@@ -5,13 +5,8 @@ Windows. It talks to the server through the client API in [`docs/API.md`](../doc
 server and your password; the app swaps the password for a token and keeps only the token, in the secure storage of the
 device. Nothing else is sent anywhere.
 
-- **Agents**: every agent, what it is doing, and a **Live** button.
-- **Live**: a hands-free call. Talk, listen, interrupt, mute, end. It runs in the agent's real conversation.
-- **Chats**: history, streaming answers, tools, queue and "send now", pictures and documents, voice notes.
-- **Approvals, questions and private requests** are answered by a tap only, never by voice.
-- **Settings**: Fish Audio key and voices, local voice, speech-to-text model, agent names, devices, password.
-
-Scheduled jobs, skills, memory, logs and Claude Code sessions are in the web app only.
+It has the same pages, layout and words as the web app, on a phone and on a computer. How to reach your server, also behind a login page
+that asks for a code: [`docs/CONNECT.md`](../docs/CONNECT.md). Calls in the car: [`docs/CAR.md`](../docs/CAR.md).
 
 ## Try it without Hermes
 
@@ -19,6 +14,9 @@ Scheduled jobs, skills, memory, logs and Claude Code sessions are in the web app
 dart run tool/fake_server.dart      # address http://127.0.0.1:9199, password demo-password
 flutter run -d linux                # or any other device
 ```
+
+`tests/demo_server.py` in the main folder is the real server on invented data, with every page filled. `tool/screenshots.dart` takes
+pictures of the app on it.
 
 ## Build
 
@@ -45,7 +43,10 @@ the repository to use it.
 
 - Interrupting by voice needs echo cancellation. The app asks for it on Android, iOS and macOS. Linux and Windows do not
   have it here, so there it is off by default and a tap on the circle interrupts. With headphones you can turn it on.
-- A call lasts while the app is on the screen. The screen stays on during a call.
+- The screen stays on during a call. In the background a call only goes on with the setting *show it in the car* (Android, iOS).
+- After hanging up, Android keeps a small notification until the agent is done, then tells you. iOS allows about half a minute after leaving
+  the app; anything later is shown when you open it again. Linux uses `notify-send`; macOS and Windows show it inside the app only.
+  No push service and no account are involved.
 - Some browsers record voice notes as WebM, which this app cannot play. The words are shown.
 
 ## Code

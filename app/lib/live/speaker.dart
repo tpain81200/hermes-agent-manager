@@ -17,6 +17,10 @@ class _Piece {
   StreamSubscription<List<int>>? sub;
   bool started = false, dropped = false;
 
+  /// Loudness of each 40 ms, and when it began to play.
+  final loud = <double>[];
+  final clock = Stopwatch();
+
   /// All sound of this piece has arrived.
   bool complete = false;
 }
@@ -41,6 +45,27 @@ class Speaker {
   bool get audible => _playing?.started ?? false;
   bool get busy => _queue.isNotEmpty || _playing != null || _next != null;
   String get nowSaying => audible ? _playing!.text : '';
+
+  /// How loud the voice is right now, 0 to 1.
+  double get loudness {
+    final p = _playing;
+    if (p == null || !p.started) return 0;
+    final i = p.clock.elapsedMilliseconds ~/ 40;
+    return i < p.loud.length ? p.loud[i] : 0;
+  }
+
+  void _measure(_Piece p, Uint8List pcm) {
+    final step = (_rate[p] ?? 24000) * 40 ~/ 1000;
+    final d = ByteData.sublistView(pcm);
+    for (var i = 0; i < pcm.length ~/ 2; i += step) {
+      var top = 0;
+      for (var k = i; k < i + step && k * 2 + 1 < pcm.length; k += 8) {
+        final v = d.getInt16(k * 2, Endian.little).abs();
+        if (v > top) top = v;
+      }
+      p.loud.add((top / 23000).clamp(0, 1));
+    }
+  }
 
   void say(String text) {
     _queue.add(text);
@@ -79,12 +104,20 @@ class Speaker {
       }
       _rate[p] = s.rate;
       final align = PcmAligner();
-      p.sub = s.bytes.listen((d) => _data(p, align.push(d)),
-          onDone: () => _end(p), onError: (Object _) => _end(p), cancelOnError: true);
+      p.sub = s.bytes.listen(
+        (d) => _data(p, align.push(d)),
+        onDone: () => _end(p),
+        onError: (Object _) => _end(p),
+        cancelOnError: true,
+      );
     } on ApiException catch (e) {
       if (p.dropped) return;
       if (++_failures == 1) {
-        onProblem(e.status == 503 ? 'No voice is available. The answer is in the chat.' : 'Could not speak that part. It is in the chat.');
+        onProblem(
+          e.status == 503
+              ? 'No voice is available. The answer is in the chat.'
+              : 'Could not speak that part. It is in the chat.',
+        );
       }
       _end(p);
     }
@@ -98,9 +131,12 @@ class Speaker {
     }
     _failures = 0;
     final clip = p.clip ??= _sound.clip(_rate[p] ?? 24000)..done.then((_) => _finished(p));
-    clip.add(pcm is Uint8List ? pcm : Uint8List.fromList(pcm));
+    final data = pcm is Uint8List ? pcm : Uint8List.fromList(pcm);
+    clip.add(data);
+    _measure(p, data);
     if (!p.started) {
       p.started = true;
+      p.clock.start();
       onChange();
     }
   }

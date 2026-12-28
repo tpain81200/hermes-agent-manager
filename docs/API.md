@@ -12,6 +12,8 @@ Use it to check that an address the user typed is really this server. `api` chan
   (for example `https://my-machine.my-tailnet.ts.net` from `tailscale serve`).
 - The server refuses host names it does not know with status **421**. The owner adds names under
   Settings, Server, or with `HAM_PUBLIC_HOST`. A Tailscale name is found automatically.
+- A reverse proxy may put its own login page in front (docs/CONNECT.md). Then every request, `/healthz` too, is answered with a redirect
+  or an HTML page instead of JSON. Read the form, send the code, and add the cookies you get to every request and to `/ws`.
 - Do not send the password to a plain `http://` address that is not this device. Warn the user.
 
 ## 2. Signing in
@@ -165,6 +167,16 @@ Event types worth handling: `message.start`, `message.delta` (`payload.text` is 
    Play it while it arrives; do not assume a chunk has an even number of bytes. Close the request to stop speaking.
    `503` means no voice is available: show the text only.
 
+6. When the call ends: `POST /api/live/hangup {"profile", "session_id", "text"?, "interrupted"?}` -> `{"ok", "waiting"}`. `text` is what was
+   said right before hanging up and not sent yet. Hanging up does not end the agent's turn. With `waiting: true` it is still at work, and a
+   notice follows.
+
+**Notices.** When that work ends, or the agent needs an answer, every open `/ws` gets
+`{"type": "notice", "notice": {"id", "at", "kind", "profile", "session_id", "label", "title", "text"}}`.
+`GET /api/live/notices?after=<at>` lists those of the last day, for a client that was not connected. Browsers can subscribe to Web Push:
+`GET /api/push`, `POST /api/push/subscribe {"subscription"}`, `POST /api/push/unsubscribe {"endpoint"}`. The messages are encrypted for the
+browser and go through its maker's push service; no account is needed.
+
 Rules: while `state.prompts` or a private request is open, do not send speech. Those must be answered by touch, and the server refuses
 `live_send` while a prompt is open. Mute the microphone or use echo cancellation while speaking.
 
@@ -193,6 +205,7 @@ Rules: while `state.prompts` or a private request is open, do not send speech. T
 | `GET /api/settings/fish-voices?q=&mine=1` | `{"voices": [{"id", "title", "languages", "mine"}]}` |
 | `POST /api/settings/piper-voice {"id"}` | download a local voice |
 | `POST /api/settings/stt {"model", "profile"?}` | speech-to-text model, saved in Hermes' own config (all agents without `profile`) |
+| `POST /api/settings/speaking {"profile", "style", "custom"}` | how an agent talks in calls and voice notes. `options.styles` lists the styles; `custom` is your own text for the style `custom`. Hermes gets it as instructions for that one spoken turn. It is not saved in the conversation |
 | `POST /api/password {"current", "new"}` | change the password. Ends every other sign-in |
 
 `engine`: `auto` uses Fish Audio when there is a key and the local voice when it fails; `fish` is the same but shown as a choice;

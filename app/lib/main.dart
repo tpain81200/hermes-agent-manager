@@ -3,18 +3,30 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'core/app_state.dart';
+import 'core/gate.dart';
+import 'core/models.dart';
+import 'core/native.dart';
 import 'core/storage.dart';
 import 'live/audio_io.dart';
-import 'ui/common.dart';
+import 'ui/dialogs.dart';
+import 'ui/live_call_page.dart';
+import 'ui/pal.dart';
+import 'ui/player.dart';
+import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/sign_in_page.dart';
-import 'ui/theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final app = AppState(prefs: await Prefs.load(), tokens: SecureTokenStore());
   unawaited(app.start());
-  runApp(ManagerApp(app: app, mic: DeviceMic(), sound: DeviceSound()));
+  runApp(
+    ManagerApp(
+      app: app,
+      mic: DeviceMic(phoneRoutes: () => Native.phone && app.prefs.car),
+      sound: DeviceSound(),
+    ),
+  );
 }
 
 class ManagerApp extends StatefulWidget {
@@ -28,55 +40,109 @@ class ManagerApp extends StatefulWidget {
 }
 
 class _ManagerAppState extends State<ManagerApp> {
-  late final _life = AppLifecycleListener(onResume: widget.app.resumed);
+  late final AppLifecycleListener _life;
+  late final _player = Player(widget.sound);
   final _nav = GlobalKey<NavigatorState>();
   Phase? _was;
+  GateRequired? _gate;
 
   @override
   void initState() {
     super.initState();
-    _life;
-    widget.app.addListener(_onApp);
+    _life = AppLifecycleListener(onResume: widget.app.resumed);
+    widget.app
+      ..addListener(_onApp)
+      ..onNotice = _onNotice;
+    Native.listen(_fromSystem);
   }
 
-  /// Signed out while a chat or a call was open: close them.
+  void _fromSystem(String what, Object? value) {
+    if (what == 'open') return _open('$value');
+    liveCallFromSystem?.call(what, value);
+  }
+
+  /// "The agent is done", after a call.
+  Future<void> _onNotice(Json n) async {
+    final app = widget.app, profile = asText(n['profile']), sid = asText(n['session_id']);
+    final main = app.agent(profile)?.chatId == sid;
+    final page = 'chats/${enc(profile)}${main || sid.isEmpty ? '' : '/${enc(sid)}'}';
+    final looking = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
+    if (looking != AppLifecycleState.resumed && await Native.notify(asText(n['title']), asText(n['text']), page))
+      return;
+    final text = [asText(n['title']), asText(n['text'])].where((s) => s.isNotEmpty).join('\n');
+    toast(text, 'ok', () {
+      _open(page);
+    });
+  }
+
+  void _open(String page) {
+    if (widget.app.phase != Phase.signedIn || page.isEmpty || liveCallOpen) return;
+    _nav.currentState?.popUntil((r) => r.isFirst);
+    widget.app.router.go(page);
+  }
+
+  Future<void> _opened() async => _open(await Native.opened() ?? '');
+
+  /// Signed out, or the login page in front of the server is back: close what lies on top.
   void _onApp() {
-    final now = widget.app.phase;
-    if (_was == Phase.signedIn && now == Phase.signedOut) _nav.currentState?.popUntil((r) => r.isFirst);
-    _was = now;
+    final app = widget.app, out = _was == Phase.signedIn && app.phase == Phase.signedOut;
+    if (_was != Phase.signedIn && app.phase == Phase.signedIn) unawaited(_opened());
+    if (out || (app.gate != null && _gate == null)) _nav.currentState?.popUntil((r) => r.isFirst);
+    if (out) {
+      _player.stop();
+      clearToasts();
+    }
+    _was = app.phase;
+    _gate = app.gate;
   }
 
   @override
   void dispose() {
-    widget.app.removeListener(_onApp);
+    widget.app
+      ..removeListener(_onApp)
+      ..onNotice = null;
     _life.dispose();
+    _player.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => AppScope(
-        app: widget.app,
-        mic: widget.mic,
-        sound: widget.sound,
-        child: Builder(builder: (context) {
-          final app = AppScope.of(context);
+    app: widget.app,
+    mic: widget.mic,
+    sound: widget.sound,
+    child: PlayerScope(
+      player: _player,
+      child: Builder(
+        builder: (context) {
+          final app = context.app, gate = app.gate;
           return MaterialApp(
             title: 'Hermes Agent Manager App',
             debugShowCheckedModeBanner: false,
             navigatorKey: _nav,
             theme: appTheme(Brightness.light),
             darkTheme: appTheme(Brightness.dark),
-            themeMode: switch (app.prefs.theme) {
-              'light' => ThemeMode.light,
-              'system' => ThemeMode.system,
-              _ => ThemeMode.dark,
-            },
+            themeMode: app.prefs.theme == 'light' ? ThemeMode.light : ThemeMode.dark,
+            builder: (context, child) => Stack(
+              children: [
+                child!,
+                const Positioned.fill(child: ToastLayer()),
+              ],
+            ),
             home: switch (app.phase) {
               Phase.starting => const Scaffold(body: Center(child: CircularProgressIndicator())),
               Phase.signedOut => const SignInPage(),
+              Phase.signedIn when gate != null => GatePage(
+                key: ValueKey(gate),
+                base: app.api.base,
+                gate: gate,
+                onBack: app.signOut,
+              ),
               Phase.signedIn => const Shell(),
             },
           );
-        }),
-      );
+        },
+      ),
+    ),
+  );
 }

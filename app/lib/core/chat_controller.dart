@@ -16,8 +16,9 @@ const documentTypes = ['xlsx', 'xlsm', 'ods', 'docx', 'pptx', 'xls', 'pdf', 'csv
 String _flat(String s) => s.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).join(' ');
 
 class RunningTool {
-  RunningTool(this.id, this.name);
-  final String id, name;
+  RunningTool(this.id, this.name, [this.args = '']);
+  final String id, name, args;
+  String summary = '';
   bool done = false;
 }
 
@@ -32,6 +33,7 @@ class ReplyStream {
   final List<String> parts = [''];
   final List<RunningTool> tools = [];
   bool complete = false;
+  String thinking = '', status = '';
   String get text => parts.where((p) => p.trim().isNotEmpty).join('\n\n');
 }
 
@@ -46,6 +48,11 @@ class Outgoing {
   final bool isVoice;
   Delivery state = Delivery.sending;
   String? submissionId, admissionId;
+  final DateTime at = DateTime.now();
+
+  /// Pictures and the recording, to show them before the stored row is here.
+  List<Uint8List> pictures = const [];
+  Uint8List? recording;
 }
 
 class Attachment {
@@ -53,6 +60,7 @@ class Attachment {
   final String name;
   final Uint8List? bytes;
   final bool isImage;
+  int size = 0;
   String? handle, note;
   bool get ready => handle != null || note != null;
 }
@@ -71,6 +79,20 @@ class ChatController extends ChangeNotifier {
   String? loadError;
   String title = '';
   bool canSend = true;
+
+  /// /api/hermes/session
+  Json meta = const {};
+  List<Json> subagents = [];
+  Timer? _subsSoon;
+
+  /// Filled in by the app state.
+  String Function(String source) platformLabel = (s) => s;
+  bool Function() hermesUp = () => true;
+
+  /// Write into a chat-app conversation that is not the active one any more.
+  bool allowDetached = false;
+  bool get detached => meta['chat_platform'] == true && meta['routed'] == false && !allowDetached;
+  int get subagentsRunning => subagents.where((s) => s['status'] == 'running').length;
 
   bool attached = false, running = false;
   String? attachError;
@@ -100,8 +122,35 @@ class ChatController extends ChangeNotifier {
   String? get blocked => !socket.connected.value
       ? 'Reconnecting to the server…'
       : !canSend
-          ? 'This conversation has ended. It can only be read.'
-          : attachError ?? (attached ? null : 'Connecting to the agent…');
+      ? readOnlyReason
+      : detached
+      ? 'This conversation is no longer active in ${platformLabel(asText(meta['source']))}.'
+      : !hermesUp()
+      ? 'The bridge to the Hermes gateway is reconnecting…'
+      : attachError != null
+      ? 'The gateway refused to attach: $attachError'
+      : attached
+      ? null
+      : 'Attaching to the live conversation…';
+
+  /// Why this can only be read.
+  String get readOnlyReason {
+    if (meta['ended_at'] != null) {
+      final why = asText(meta['end_reason']).replaceAll('_', ' ');
+      return 'This session ended${why.isEmpty ? '' : ' ($why)'}. It’s read-only.';
+    }
+    return '${platformLabel(asText(meta['source']))}${meta['chat_platform'] == true ? ' group' : ''} sessions are read-only here.';
+  }
+
+  /// Waiting for the first word of an answer.
+  bool get awaitingReply =>
+      (reply == null || reply!.complete) &&
+      (running ||
+          outgoing.any(
+            (o) =>
+                (o.state == Delivery.sent || o.state == Delivery.steered) &&
+                DateTime.now().difference(o.at).inSeconds < 60,
+          ));
 
   // ------------------------------------------------------------------------------------------ life
 
@@ -130,6 +179,7 @@ class ChatController extends ChangeNotifier {
     unawaited(_sub?.cancel());
     socket.connected.removeListener(_onConnection);
     _catchUp?.cancel();
+    _subsSoon?.cancel();
     socket.send({'op': 'unwatch', 'profile': profile, 'session_id': sessionId});
     unawaited(_events.close());
   }
@@ -140,21 +190,23 @@ class ChatController extends ChangeNotifier {
 
   /// Loads the history once; called when the conversation is opened.
   Future<void> ensureLoaded() => _loading ??= _load().whenComplete(() {
-        if (!loaded) _loading = null;
-      });
+    if (!loaded) _loading = null;
+  });
 
   Future<void> _load() async {
     loadError = null;
     try {
-      final (page, meta) = await (
+      final (page, info) = await (
         api.get('/api/hermes/messages', {'profile': profile, 'id': sessionId, 'limit': '150'}),
         api.get('/api/hermes/session', {'profile': profile, 'id': sessionId}),
       ).wait;
-      title = asText(meta['title']);
-      canSend = meta['can_send'] != false && meta['ended_at'] == null;
+      meta = info;
+      title = asText(info['title']);
+      canSend = info['can_send'] != false && info['ended_at'] == null;
       hasMore = page['has_more'] == true;
       loaded = true;
       _merge(page['rows']);
+      loadSubagents(now: true);
       if (_missed) unawaited(_fetchNew()); // rows that arrived while the page was on its way
     } on ParallelWaitError catch (e) {
       final (a, b) = e.errors as (AsyncError?, AsyncError?);
@@ -163,13 +215,48 @@ class ChatController extends ChangeNotifier {
     _changed();
   }
 
+  /// The helpers of this conversation; again every few seconds while one is working.
+  void loadSubagents({bool now = false}) {
+    _subsSoon?.cancel();
+    if (_down || meta['source'] == 'subagent') return;
+    _subsSoon = Timer(Duration(seconds: now ? 0 : 5), () async {
+      try {
+        final j = await api.get('/api/hermes/subagents', {'profile': profile, 'id': sessionId});
+        subagents = asMaps(j['subagents']);
+      } on ApiException {
+        return;
+      }
+      _changed();
+      if (subagentsRunning > 0) loadSubagents();
+    });
+  }
+
+  Future<void> reload() async {
+    _loading = null;
+    loaded = false;
+    rows = [];
+    reply = null;
+    _changed();
+    await ensureLoaded();
+  }
+
+  void rename(String t) {
+    title = t;
+    meta = {...meta, 'title': t};
+    _changed();
+  }
+
   Future<void> loadOlder() async {
     if (loadingMore || !hasMore || rows.isEmpty) return;
     loadingMore = true;
     _changed();
     try {
-      final j = await api.get('/api/hermes/messages',
-          {'profile': profile, 'id': sessionId, 'limit': '150', 'before_id': '${rows.first.id}'});
+      final j = await api.get('/api/hermes/messages', {
+        'profile': profile,
+        'id': sessionId,
+        'limit': '150',
+        'before_id': '${rows.first.id}',
+      });
       hasMore = j['has_more'] == true;
       _merge(j['rows']);
     } on ApiException {
@@ -179,10 +266,17 @@ class ChatController extends ChangeNotifier {
     _changed();
   }
 
+  /// For a conversation the server does not follow, like a running helper.
+  Future<void> catchUp() => loaded ? _fetchNew() : ensureLoaded();
+
   Future<void> _fetchNew() async {
     try {
-      final j = await api.get('/api/hermes/messages',
-          {'profile': profile, 'id': sessionId, 'limit': '500', 'after_id': '$lastRowId'});
+      final j = await api.get('/api/hermes/messages', {
+        'profile': profile,
+        'id': sessionId,
+        'limit': '500',
+        'after_id': '$lastRowId',
+      });
       _merge(j['rows']);
       _changed();
     } on ApiException {
@@ -205,9 +299,11 @@ class ChatController extends ChangeNotifier {
 
   /// A stored user row replaces the bubble it came from.
   void _settle(ChatRow r) {
-    final i = outgoing.indexWhere((o) => o.submissionId != null && r.submissionId != null
-        ? o.submissionId == r.submissionId
-        : r.id > o.afterId && o.text.isNotEmpty && _flat(r.text) == _flat(o.text));
+    final i = outgoing.indexWhere(
+      (o) => o.submissionId != null && r.submissionId != null
+          ? o.submissionId == r.submissionId
+          : r.id > o.afterId && o.text.isNotEmpty && _flat(r.text) == _flat(o.text),
+    );
     if (i >= 0) outgoing.removeAt(i);
   }
 
@@ -217,7 +313,9 @@ class ChatController extends ChangeNotifier {
     if (s == null || r.id <= s.afterId) return;
     final t = _flat(r.text);
     if (t.isNotEmpty) {
-      final i = s.parts.indexWhere((p) => p.trim().isNotEmpty && (_flat(p) == t || (s.complete && t.contains(_flat(p)))));
+      final i = s.parts.indexWhere(
+        (p) => p.trim().isNotEmpty && (_flat(p) == t || (s.complete && t.contains(_flat(p)))),
+      );
       if (i >= 0) s.parts[i] = '';
     }
     final stored = {for (final c in r.toolCalls) c.id};
@@ -228,7 +326,8 @@ class ChatController extends ChangeNotifier {
   void _state(Json s) {
     if (s.containsKey('running')) running = s['running'] == true;
     if (s.containsKey('pending')) pending = asMaps(s['pending']).map(Queued.from).toList();
-    if (s.containsKey('prompts')) prompts = asMaps(s['prompts']).map(Prompt.from).where((p) => p.id.isNotEmpty).toList();
+    if (s.containsKey('prompts'))
+      prompts = asMaps(s['prompts']).map(Prompt.from).where((p) => p.id.isNotEmpty).toList();
   }
 
   void _onMessage(Json m) {
@@ -282,15 +381,27 @@ class ChatController extends ChangeNotifier {
       case 'tool.start':
         final s = _open();
         if (s.parts.last.isNotEmpty) s.parts.add('');
-        s.tools.add(RunningTool(asText(p['tool_id']), asText(p['name']).isEmpty ? 'tool' : asText(p['name'])));
-      case 'tool.complete':
+        final args = p['args'] ?? p['context'];
+        s.tools.add(
+          RunningTool(
+            asText(p['tool_id']),
+            asText(p['name']).isEmpty ? 'tool' : asText(p['name']),
+            args is Map ? jsonEncode(args) : asText(args),
+          ),
+        );
+      case 'thinking.delta' || 'reasoning.delta':
+        _open().thinking += text;
+      case 'tool.complete' || 'tool.progress':
         for (final t in _open().tools) {
-          if (t.id == asText(p['tool_id'])) t.done = true;
+          if (t.id != asText(p['tool_id'])) continue;
+          if (type == 'tool.complete') t.done = true;
+          if (asText(p['summary']).isNotEmpty) t.summary = asText(p['summary']);
         }
       case 'message.complete':
         final s = _open();
         if (text.length > s.parts.last.length) s.parts.last = text;
         s.complete = true;
+        s.status = asText(p['status']);
         // The rows may have arrived before this event.
         for (final r in rows) {
           if (r.kind == 'assistant') _absorb(r);
@@ -305,6 +416,7 @@ class ChatController extends ChangeNotifier {
           });
         });
     }
+    if (type.startsWith('subagent.')) loadSubagents();
     if (!_events.isClosed) _events.add((type: type, payload: p));
   }
 
@@ -319,8 +431,8 @@ class ChatController extends ChangeNotifier {
     o.state = asMap(ack['steer'])['mode'] == 'steered'
         ? Delivery.steered
         : r['status'] == 'queued' && running
-            ? Delivery.queued
-            : Delivery.sent;
+        ? Delivery.queued
+        : Delivery.sent;
     // The stored row can be here before the ack.
     for (final row in rows) {
       if (row.kind == 'user' && row.id > o.afterId && outgoing.contains(o)) _settle(row);
@@ -344,22 +456,51 @@ class ChatController extends ChangeNotifier {
 
   /// Sends the text with the attachments that are ready. [now] puts it into the running work instead of the queue.
   /// On failure the attachments are kept and the caller keeps the text.
-  Future<void> send(String text, {bool now = false}) async {
+  /// Returns what is worth telling: that it went into the running work, or why not.
+  Future<String?> send(String text, {bool now = false}) async {
     final files = attachments.where((a) => a.ready).toList();
     final typed = text.trim();
-    if (typed.isEmpty && files.isEmpty) return;
+    if (typed.isEmpty && files.isEmpty) return null;
     final why = blocked;
     if (why != null) throw ApiException(why);
     final notes = files.map((a) => a.note).nonNulls.join('\n');
     final body = [if (typed.isNotEmpty) typed, if (notes.isNotEmpty) notes].join('\n\n');
     attachments.removeWhere(files.contains);
+    final steering = now && running;
     try {
-      await _deliver(
-          Outgoing(typed, lastRowId, files: [for (final f in files) f.name]),
-          () => socket.request(_op(now && running ? 'steer' : 'send', {
-                'text': body.isEmpty ? '(image)' : body,
-                'attachments': files.map((a) => a.handle).nonNulls.toList(),
-              })));
+      final ack = await _deliver(
+        Outgoing(
+            typed,
+            lastRowId,
+            files: [
+              for (final f in files)
+                if (!f.isImage) f.name,
+            ],
+          )
+          ..pictures = [
+            for (final f in files)
+              if (f.isImage) f.bytes!,
+          ],
+        () => socket.request(
+          _op(steering ? 'steer' : 'send', {
+            'text': body.isEmpty ? '(image)' : body,
+            'attachments': files.map((a) => a.handle).nonNulls.toList(),
+          }),
+        ),
+      );
+      final steer = asMap(ack['steer']);
+      if (!steering) return null;
+      final said = asText(steer['message']);
+      return switch (steer['mode']) {
+        'steered' => 'Sent into the current work',
+        'queued' =>
+          said.isNotEmpty
+              ? said
+              : steer['why'] == 'attachments'
+              ? 'Images cannot be steered in, so it was queued.'
+              : 'Could not steer it in, so it was queued.',
+        _ => steer['why'] == 'idle' ? 'The agent had just finished, so this was sent normally.' : null,
+      };
     } catch (_) {
       attachments.addAll(files);
       _changed();
@@ -371,21 +512,23 @@ class ChatController extends ChangeNotifier {
   Future<void> sendLive(String text, {required bool interrupted}) async {
     final why = blocked;
     if (why != null) throw ApiException(why);
-    await _deliver(Outgoing(text, lastRowId),
-        () => socket.request(_op('live_send', {'text': text, 'interrupted': interrupted})));
+    await _deliver(
+      Outgoing(text, lastRowId),
+      () => socket.request(_op('live_send', {'text': text, 'interrupted': interrupted})),
+    );
   }
 
   Future<void> sendVoice(Uint8List wav, double seconds) async {
     final why = blocked;
     if (why != null) throw ApiException(why);
-    await _deliver(Outgoing('', lastRowId, isVoice: true), () async {
-      final j = await api.post(
-          '/api/chat/voice',
-          {
-            'profile': profile, 'session_id': sessionId, 'mime': 'audio/wav',
-            'duration': (seconds * 10).round() / 10, 'data_b64': base64Encode(wav),
-          },
-          timeout: const Duration(minutes: 4));
+    await _deliver(Outgoing('', lastRowId, isVoice: true)..recording = wav, () async {
+      final j = await api.post('/api/chat/voice', {
+        'profile': profile,
+        'session_id': sessionId,
+        'mime': 'audio/wav',
+        'duration': (seconds * 10).round() / 10,
+        'data_b64': base64Encode(wav),
+      }, timeout: const Duration(minutes: 4));
       if (j['ok'] != true) {
         throw ApiException(j['empty'] == true ? 'No speech was heard, so nothing was sent.' : asText(j['error']));
       }
@@ -400,14 +543,16 @@ class ChatController extends ChangeNotifier {
     final limit = isImage ? 10 : 25;
     if (bytes.length > limit * 1024 * 1024) throw ApiException('This file is too large ($limit MB at most).');
     if (bytes.isEmpty) throw ApiException('This file is empty.');
-    final a = Attachment(name, isImage ? bytes : null, isImage: isImage);
+    final a = Attachment(name, isImage ? bytes : null, isImage: isImage)..size = bytes.length;
     attachments.add(a);
     _changed();
     try {
-      final j = await api.post(
-          isImage ? '/api/chat/attach' : '/api/chat/document',
-          {'profile': profile, 'session_id': sessionId, 'filename': name, 'data_b64': base64Encode(bytes)},
-          timeout: const Duration(minutes: 3));
+      final j = await api.post(isImage ? '/api/chat/attach' : '/api/chat/document', {
+        'profile': profile,
+        'session_id': sessionId,
+        'filename': name,
+        'data_b64': base64Encode(bytes),
+      }, timeout: const Duration(minutes: 3));
       if (isImage) {
         a.handle = j['handle'] as String?;
       } else {
@@ -438,15 +583,28 @@ class ChatController extends ChangeNotifier {
     _changed();
   }
 
-  Future<void> sendQueuedNow(Queued q) async {
-    await socket.request(_op('steer_queued', {'admission_id': q.admissionId}));
-    for (final o in outgoing.where((o) => o.admissionId == q.admissionId)) {
-      // The stored row of steered words carries other ids; its text settles the bubble.
-      o
-        ..state = Delivery.steered
-        ..submissionId = null
-        ..admissionId = null;
+  /// Null when it went into the running work, else what happened instead.
+  Future<String?> sendQueuedNow(Queued q) async {
+    final after = lastRowId;
+    final ack = await socket.request(_op('steer_queued', {'admission_id': q.admissionId}));
+    final steer = asMap(ack['steer']), steered = steer['mode'] == null || steer['mode'] == 'steered';
+    final mine = outgoing
+        .where((o) => o.admissionId == q.admissionId || (o.submissionId != null && o.submissionId == q.inputId))
+        .toList();
+    if (steered) {
+      // The stored row of steered words carries other ids; its text settles the bubble, so it has to be newer.
+      outgoing
+        ..removeWhere(mine.contains)
+        ..add(Outgoing(q.text, after)..state = Delivery.steered);
+    } else {
+      for (final o in mine) {
+        _receipt(o, ack);
+      }
     }
     _changed();
+    if (steered) return null;
+    if (steer['mode'] == 'sent') return 'The agent had just finished, so this was sent normally.';
+    final said = asText(steer['message']);
+    return said.isEmpty ? 'Could not steer it in, so it stays queued.' : said;
   }
 }

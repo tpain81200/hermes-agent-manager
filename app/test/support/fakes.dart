@@ -72,6 +72,24 @@ class FakeClip implements Clip {
   }
 }
 
+class FakeTrack implements Track {
+  final _done = Completer<void>();
+  @override
+  Duration get length => const Duration(seconds: 2);
+  @override
+  Duration position = Duration.zero;
+  @override
+  bool paused = true;
+  @override
+  set speed(double v) {}
+  @override
+  void seek(Duration to) => position = to;
+  @override
+  Future<void> get done => _done.future;
+  @override
+  void stop() => _done.isCompleted ? null : _done.complete();
+}
+
 class FakeSound implements Sound {
   FakeSound({this.faster = 20});
 
@@ -90,9 +108,10 @@ class FakeSound implements Sound {
   }
 
   @override
-  Future<void> playFile(Uint8List bytes) async => files++;
-  @override
-  void stopFile() {}
+  Future<Track> openFile(Uint8List bytes) async {
+    files++;
+    return FakeTrack();
+  }
 }
 
 class MemoryTokens implements TokenStore {
@@ -108,6 +127,12 @@ class MemoryTokens implements TokenStore {
 
   @override
   Future<void> clear() async => token = null;
+
+  String? cookies;
+  @override
+  Future<String?> readGate() async => cookies;
+  @override
+  Future<void> writeGate(String? c) async => cookies = c;
 }
 
 Future<(AppState, MemoryTokens)> makeApp([Map<String, Object> prefs = const {}]) async {

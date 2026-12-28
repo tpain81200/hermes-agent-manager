@@ -5,6 +5,8 @@ import '../test/support/fake_server.dart';
 
 Future<void> main(List<String> args) async {
   final s = await FakeServer.start(
-      port: args.isEmpty ? 9199 : int.parse(args.first), speed: const Duration(milliseconds: 60));
+    port: args.isEmpty ? 9199 : int.parse(args.first),
+    speed: const Duration(milliseconds: 60),
+  );
   print('Demo server: ${s.address}  password: ${FakeServer.password}');
 }

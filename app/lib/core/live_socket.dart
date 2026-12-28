@@ -41,12 +41,15 @@ Future<Wire> connectWire(Uri url, Map<String, String> headers) async {
 }
 
 class LiveSocket {
-  LiveSocket(this._url, this._headers, {this.connect = connectWire, this.onSignedOut});
+  LiveSocket(this._url, this._headers, {this.connect = connectWire, this.onSignedOut, this.onRefused});
 
   final Uri _url;
   final Map<String, String> Function() _headers;
   final Connect connect;
   final void Function()? onSignedOut;
+
+  /// No connection came about. The reason only shows in an ordinary request.
+  final void Function()? onRefused;
 
   final ValueNotifier<bool> connected = ValueNotifier(false);
   final _messages = StreamController<Json>.broadcast(sync: true);
@@ -77,6 +80,7 @@ class LiveSocket {
       wire = await connect(_url, _headers());
     } on Exception {
       _connecting = false;
+      onRefused?.call();
       _again();
       return;
     }
@@ -103,7 +107,9 @@ class LiveSocket {
     if (nonce is String && _pending.containsKey(nonce)) {
       final done = _pending.remove(nonce)!;
       if (m['type'] == 'ack' && m['ok'] != true) {
-        done.completeError(ApiException(asText(m['error']).isEmpty ? 'The server refused this.' : asText(m['error'])));
+        done.completeError(
+          ApiException(asText(m['error']).isEmpty ? 'The server refused this.' : asText(m['error']), data: m),
+        );
       } else {
         done.complete(m);
       }
@@ -151,10 +157,13 @@ class LiveSocket {
       _pending.remove(nonce);
       return Future.error(ApiException('Not connected to the server.'));
     }
-    return done.future.timeout(timeout, onTimeout: () {
-      _pending.remove(nonce);
-      throw ApiException('The server did not answer in time.');
-    });
+    return done.future.timeout(
+      timeout,
+      onTimeout: () {
+        _pending.remove(nonce);
+        throw ApiException('The server did not answer in time.');
+      },
+    );
   }
 
   void close() {

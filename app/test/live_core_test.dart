@@ -4,8 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/live/live_core.dart';
 
-Float32List frame(double amp, [int offset = 0]) => Float32List.fromList(
-    [for (var i = 0; i < kFrameSamples; i++) amp * math.sin(2 * math.pi * 440 * (i + offset) / kMicRate)]);
+Float32List frame(double amp, [int offset = 0]) => Float32List.fromList([
+  for (var i = 0; i < kFrameSamples; i++) amp * math.sin(2 * math.pi * 440 * (i + offset) / kMicRate),
+]);
 
 List<String> stream(String text, [int step = 3]) {
   final c = SentenceCutter();
@@ -86,7 +87,12 @@ void main() {
 
     test('halved samples are put back together', () {
       final a = PcmAligner();
-      final out = [...a.push([1, 2, 3]), ...a.push([4]), ...a.push([]), ...a.push([5, 6, 7])];
+      final out = [
+        ...a.push([1, 2, 3]),
+        ...a.push([4]),
+        ...a.push([]),
+        ...a.push([5, 6, 7]),
+      ];
       expect(out, [1, 2, 3, 4, 5, 6]);
     });
 
@@ -103,8 +109,10 @@ void main() {
 
   group('reply to speech', () {
     test('markdown is taken out', () {
-      expect(speakable('## **Hello** _there_, see [the page](https://x.y/z) and `code`'),
-          'Hello there, see the page and code');
+      expect(
+        speakable('## **Hello** _there_, see [the page](https://x.y/z) and `code`'),
+        'Hello there, see the page and code',
+      );
       expect(speakable('Go to https://example.com/a?b=c now'), 'Go to a link now');
       expect(speakable('| a | b |\n|---|---|\n| 1 | 2 |'), 'a, b 1, 2');
       expect(speakable('Done ✅ 🎉'), 'Done');
@@ -113,13 +121,18 @@ void main() {
     });
 
     test('cuts at sentences, not at abbreviations', () {
-      expect(stream('I asked Dr. Miller about it. He said yes, e.g. on Monday. Fine!'),
-          ['I asked Dr. Miller about it.', 'He said yes, e.g. on Monday.', 'Fine!']);
+      expect(stream('I asked Dr. Miller about it. He said yes, e.g. on Monday. Fine!'), [
+        'I asked Dr. Miller about it.',
+        'He said yes, e.g. on Monday.',
+        'Fine!',
+      ]);
     });
 
     test('code blocks are skipped', () {
-      expect(stream('Run this command now:\n```sh\nrm -rf x. Really.\n```\nThat is all.'),
-          ['Run this command now:', 'That is all.']);
+      expect(stream('Run this command now:\n```sh\nrm -rf x. Really.\n```\nThat is all.'), [
+        'Run this command now:',
+        'That is all.',
+      ]);
     });
 
     test('nothing longer than the server takes', () {

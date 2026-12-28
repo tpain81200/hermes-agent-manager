@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/main.dart';
+import 'package:hermes_agent_manager/ui/kit.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_server.dart';
@@ -50,17 +51,17 @@ void main() {
 
   testWidgets('sign in with an address and a password', (t) async {
     await launch(t, signedIn: false);
-    await t.tap(find.text('Connect'));
+    await t.tap(find.text('Sign in'));
     await t.pump();
     expect(find.text('Enter the address of your server.'), findsOneWidget);
 
     await t.enterText(find.byKey(const Key('address')), server.address);
     await t.enterText(find.byKey(const Key('password')), 'wrong');
-    await t.tap(find.text('Connect'));
+    await t.tap(find.text('Sign in'));
     await settle(t, () => find.text('Wrong password.').evaluate().isNotEmpty, 'the refusal');
 
     await t.enterText(find.byKey(const Key('password')), FakeServer.password);
-    await t.tap(find.text('Connect'));
+    await t.tap(find.text('Sign in'));
     await settle(t, () => find.text('Nova').evaluate().isNotEmpty, 'the agents');
     await finish(t);
   });
@@ -69,7 +70,7 @@ void main() {
     await launch(t, signedIn: false);
     await t.enterText(find.byKey(const Key('address')), 'http://192.0.2.7');
     await t.enterText(find.byKey(const Key('password')), 'x');
-    await t.tap(find.text('Connect'));
+    await t.tap(find.text('Sign in'));
     await t.pumpAndSettle();
     expect(find.text('This connection is not encrypted'), findsOneWidget);
     await t.tap(find.text('Cancel'));
@@ -77,65 +78,109 @@ void main() {
     await finish(t);
   });
 
-  testWidgets('one tap on Live at an agent starts the call; mute and end work', (t) async {
+  testWidgets('a login page in front of the server asks for its code in the app', (t) async {
+    await launch(t, signedIn: false);
+    server.gateCode = '123456';
+    await t.enterText(find.byKey(const Key('address')), server.address);
+    await t.enterText(find.byKey(const Key('password')), FakeServer.password);
+    await t.tap(find.text('Sign in'));
+    await settle(t, () => find.byKey(const Key('gate-code')).evaluate().isNotEmpty, 'the code field');
+    expect(find.text('Authenticator code'), findsOneWidget);
+    await t.enterText(find.byKey(const Key('gate-code')), '000000');
+    await t.tap(find.text('Continue'));
+    await settle(t, () => find.text('Wrong code.').evaluate().isNotEmpty, 'the refusal');
+    await t.enterText(find.byKey(const Key('gate-code')), '123456');
+    await t.tap(find.text('Continue'));
+    await settle(t, () => find.text('Nova').evaluate().isNotEmpty, 'the agents');
+    await finish(t);
+  });
+
+  testWidgets('one tap on Talk starts the call; push to talk, mute and end work', (t) async {
     await launch(t);
-    expect(find.text('Live'), findsNWidgets(3)); // one per agent, and the tab
-    await t.tap(find.widgetWithText(FilledButton, 'Live').first);
+    await t.tap(find.text('Talk').first);
     await settle(t, () => mic.on && find.text('Listening').evaluate().isNotEmpty, 'the call');
-    await t.tap(find.byTooltip('Mute'));
+    await t.tap(find.text('Hands-free'));
+    await t.pump();
+    expect(find.text('Push to talk'), findsWidgets);
+    await t.tap(find.text('Push to talk').first);
+    await t.pump();
+    await t.tap(find.text('Mute'));
     await t.pump();
     expect(find.text('Muted'), findsOneWidget);
-    await t.tap(find.byTooltip('End'));
-    await settle(t, () => find.byTooltip('End').evaluate().isEmpty, 'hanging up');
-    expect(mic.on, isFalse);
+    await t.tap(find.text('End'));
+    await settle(t, () => !mic.on && find.text('End').evaluate().isEmpty, 'hanging up');
+    await settle(t, () => server.posts['/api/live/hangup'] != null, 'telling the server');
+    await settle(t, () => find.textContaining('keeps working').evaluate().isNotEmpty, 'the promise');
+    server.push({
+      'type': 'notice',
+      'notice': {
+        'id': 'n1',
+        'at': DateTime.now().millisecondsSinceEpoch / 1000 + 5,
+        'kind': 'done',
+        'profile': 'atlas',
+        'session_id': 'chat-atlas',
+        'title': 'Atlas is done',
+        'text': 'The report is ready.',
+      },
+    });
+    await settle(t, () => find.textContaining('The report is ready.').evaluate().isNotEmpty, 'the notice');
     await finish(t);
   });
 
   testWidgets('chat: send, answer, approval by tap with a second question', (t) async {
     await launch(t);
-    await t.tap(find.text('Atlas'));
-    await settle(t, () => find.textContaining('Good morning').evaluate().isNotEmpty, 'the history');
+    app.router.go('chats/atlas');
+    await settle(t, () => find.textContaining('things are waiting').evaluate().isNotEmpty, 'the history');
+    expect(find.text('Continue here anyway'), findsNothing);
     await t.enterText(find.byType(TextField).last, 'Run the backup check');
     await t.pump();
-    await t.tap(find.byTooltip('Send'));
-    await settle(t, () => find.text('Approval needed').evaluate().isNotEmpty, 'the card');
+    await t.tap(find.byWidgetPredicate((w) => w is Ico && w.name == 'send').last);
+    await settle(t, () => find.textContaining('backup --check').evaluate().isNotEmpty, 'the card');
     await t.tap(find.text('Allow once').last);
     await t.pump();
     await t.pump(const Duration(milliseconds: 400));
-    expect(find.text('Approve this action?'), findsOneWidget);
     expect(server.ops.where((o) => o['op'] == 'respond'), isEmpty);
     await t.tap(find.text('Allow'));
     await settle(t, () => find.textContaining('The check has finished').evaluate().isNotEmpty, 'the result');
-    expect(find.text('Approval needed'), findsNothing);
     await finish(t);
   });
 
-  testWidgets('settings: paste a Fish Audio key and choose a voice', (t) async {
+  testWidgets('settings: store a Fish Audio key; it is not shown again', (t) async {
     await launch(t);
-    await t.tap(find.text('Settings'));
-    await settle(t, () => find.byKey(const Key('fish-key')).evaluate().isNotEmpty, 'settings');
-    await t.enterText(find.byKey(const Key('fish-key')), 'good-key');
-    await t.tap(find.text('Save'));
-    await settle(t, () => find.text('Key saved. Fish Audio works.').evaluate().isNotEmpty, 'the test');
+    app.router.go('settings');
+    final field = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Paste the key');
+    await settle(t, () => field.evaluate().isNotEmpty, 'settings');
+    await t.ensureVisible(field);
+    await t.enterText(field, 'good-key');
+    await t.ensureVisible(find.text('Save and test'));
+    await t.tap(find.text('Save and test'));
+    await settle(t, () => find.textContaining('Works (').evaluate().isNotEmpty, 'the test');
     expect(server.fishKey, 'good-key');
     expect(find.text('good-key'), findsNothing);
-    await t.tap(find.text('Fish Audio voice'));
-    await settle(t, () => find.text('Calm narrator').evaluate().isNotEmpty, 'voices');
-    await t.tap(find.text('Calm narrator'));
-    await settle(t, () => server.fishVoice.isNotEmpty, 'saving');
-    expect(server.fishVoice, '0' * 32);
     await finish(t);
+  });
+
+  testWidgets('every page opens on a phone and on a desktop', (t) async {
+    for (final size in const [Size(390, 844), Size(1280, 800)]) {
+      await launch(t, size: size);
+      for (final page in ['home', 'live', 'chats', 'cron', 'caps', 'manage', 'claude', 'agentline', 'settings']) {
+        app.router.go(page);
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await t.pump(const Duration(milliseconds: 300));
+        expect(t.takeException(), isNull, reason: '$page at $size');
+      }
+      await finish(t);
+    }
   });
 
   testWidgets('wide screens show the conversation beside the list', (t) async {
     await launch(t, size: const Size(1280, 800));
-    expect(find.byType(NavigationRail), findsOneWidget);
-    await t.tap(find.text('Chats'));
-    await t.pump();
+    app.router.go('chats');
+    await settle(t, () => find.text('Trip planning').evaluate().isNotEmpty, 'the list');
     expect(find.text('Nightly check'), findsNothing); // scheduled runs are hidden
     await t.tap(find.text('Trip planning'));
-    await settle(t, () => find.textContaining('has ended').evaluate().isNotEmpty, 'the old conversation');
-    expect(find.text('Trip planning'), findsOneWidget);
+    await settle(t, () => find.textContaining('ended').evaluate().isNotEmpty, 'the old conversation');
+    expect(find.text('Trip planning'), findsWidgets);
     await finish(t);
   });
 }

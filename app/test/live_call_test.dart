@@ -19,8 +19,10 @@ void main() {
   late FakeSound sound;
   late LiveCall call;
   final states = <CallState>[];
+  final handed = <String>[];
 
-  Future<void> begin({int faster = 20, bool talkOver = true}) async {
+  Future<void> begin({int faster = 20, bool talkOver = true, bool ptt = false}) async {
+    handed.clear();
     mic = FakeMic();
     sound = FakeSound(faster: faster);
     call = LiveCall(
@@ -31,6 +33,11 @@ void main() {
       speak: (t) => app.api.speak('atlas', t),
       pause: TurnPause.short,
       talkOver: talkOver,
+      ptt: ptt,
+      hangUp: (text, {required interrupted}) async {
+        handed.add(text);
+        return true;
+      },
     );
     states.clear();
     call.addListener(() {
@@ -71,10 +78,12 @@ void main() {
     await until(() => server.spoken.length == 3 && call.state == CallState.listening, what: 'the answer');
     expect(liveOps().single['text'], 'What is on my list today?');
     expect(liveOps().single['interrupted'], isFalse);
-    expect(server.spoken,
-        ['You have two things today.', 'First the weekly report.', 'Then the backup check at five.']);
+    expect(server.spoken, ['You have two things today.', 'First the weekly report.', 'Then the backup check at five.']);
     expect(call.captionYou, 'What is on my list today?');
-    expect(states, containsAllInOrder([CallState.hearing, CallState.transcribing, CallState.speaking, CallState.listening]));
+    expect(
+      states,
+      containsAllInOrder([CallState.hearing, CallState.transcribing, CallState.speaking, CallState.listening]),
+    );
   });
 
   test('talking over the answer stops it and is sent as an interruption', () async {
@@ -132,7 +141,73 @@ void main() {
     expect(server.transcribed, 1, reason: 'speech is not even transcribed while a card is open');
     expect(server.ops.where((o) => o['op'] == 'respond'), isEmpty);
     await chat.respond(chat.prompts.single, 'once');
-    await until(() => server.spoken.contains('Done.') || server.spoken.any((s) => s.startsWith('Done')), what: 'going on');
+    await until(
+      () => server.spoken.contains('Done.') || server.spoken.any((s) => s.startsWith('Done')),
+      what: 'going on',
+    );
+  });
+
+  test('muting right after speaking sends what was said', () async {
+    await begin();
+    mic
+      ..feed(300, voice: false)
+      ..feed(900)
+      ..feed(100, voice: false); // much shorter than the pause that ends a turn
+    await until(() => call.state == CallState.hearing, what: 'hearing');
+    expect(liveOps(), isEmpty);
+    call.setMuted(true);
+    await until(() => liveOps().length == 1, what: 'the words');
+    expect(liveOps().single['text'], 'What is on my list today?');
+    expect(call.muted, isTrue);
+    await until(() => server.spoken.length == 3, what: 'the answer, still aloud');
+    talk();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(liveOps().length, 1, reason: 'muted hears nothing');
+  });
+
+  test('push to talk only hears while the button is held', () async {
+    await begin(ptt: true);
+    talk();
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(server.transcribed, 0);
+    call.press();
+    mic.feed(2500); // noise without any pause does not matter
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    expect(server.transcribed, 0);
+    call.release();
+    mic.feed(400, voice: false);
+    await until(() => liveOps().length == 1, what: 'the turn');
+    expect(call.holding, isFalse);
+  });
+
+  test('push to talk: a short tap keeps listening until the next tap', () async {
+    await begin(ptt: true);
+    call
+      ..press()
+      ..release();
+    expect(call.latched, isTrue);
+    mic.feed(1000);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    call
+      ..press()
+      ..release();
+    mic.feed(400, voice: false);
+    await until(() => liveOps().length == 1, what: 'the turn');
+  });
+
+  test('hanging up hands over the last words, and the agent works on', () async {
+    await begin();
+    String? told;
+    call.onHungUp = (m, {required failed}) => told = '$failed$m';
+    mic
+      ..feed(300, voice: false)
+      ..feed(900);
+    await until(() => call.state == CallState.hearing, what: 'hearing');
+    call.end();
+    await until(() => handed.isNotEmpty && told != null, what: 'handing over');
+    expect(handed.single, 'What is on my list today?');
+    expect(told, 'false');
+    expect(server.ops.where((o) => o['op'] == 'interrupt'), isEmpty);
   });
 
   test('muted hears nothing', () async {
@@ -152,11 +227,12 @@ void main() {
     call.end();
     expect(mic.on, isFalse);
     call = LiveCall(
-        chat: chat,
-        mic: FakeMic()..refuse = 'not allowed',
-        sound: FakeSound(),
-        transcribe: (_) async => '',
-        speak: (_) => throw StateError('no'));
+      chat: chat,
+      mic: FakeMic()..refuse = 'not allowed',
+      sound: FakeSound(),
+      transcribe: (_) async => '',
+      speak: (_) => throw StateError('no'),
+    );
     await call.start();
     expect(call.ended, isTrue);
     expect(call.endMessage, 'not allowed');

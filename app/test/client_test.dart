@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/api.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/core/chat_controller.dart';
+import 'package:hermes_agent_manager/core/gate.dart';
 
 import 'support/fake_server.dart';
 import 'support/fakes.dart';
@@ -56,8 +57,10 @@ void main() {
     }
 
     test('wrong password, then the right one; the token is kept, the password is not', () async {
-      await expectLater(app.signIn(parseServerAddress(server.address)!, 'nope'),
-          throwsA(isA<ApiException>().having((e) => e.status, 'status', 403)));
+      await expectLater(
+        app.signIn(parseServerAddress(server.address)!, 'nope'),
+        throwsA(isA<ApiException>().having((e) => e.status, 'status', 403)),
+      );
       expect(app.phase, isNot(Phase.signedIn));
       await app.signIn(parseServerAddress(server.address)!, FakeServer.password);
       expect(tokens.token, FakeServer.token);
@@ -130,7 +133,12 @@ void main() {
       await server.sockets.single.close();
       await until(() => !app.online, what: 'the loss');
       expect(c.blocked, isNotNull);
-      server.rows['chat-atlas']!.add({'id': 50, 'role': 'assistant', 'kind': 'assistant', 'text': 'While you were away'});
+      server.rows['chat-atlas']!.add({
+        'id': 50,
+        'role': 'assistant',
+        'kind': 'assistant',
+        'text': 'While you were away',
+      });
       await until(() => c.attached && c.rows.last.id == 50, what: 'catching up');
       expect(c.blocked, isNull);
     });
@@ -144,6 +152,76 @@ void main() {
       expect(app.notice, contains('sign in again'));
     });
 
+    test('a login page in front of the server: code in the app, cookie kept and sent everywhere', () async {
+      server.gateCode = '123456';
+      final base = parseServerAddress(server.address)!;
+      late GateRequired gate;
+      try {
+        await app.signIn(base, FakeServer.password);
+        fail('the gate was not noticed');
+      } on GateRequired catch (g) {
+        gate = g;
+      }
+      expect(server.posts['/api/token'], isNull);
+      final form = await app.gateForm(base, gate);
+      expect((form.label, form.digits), ('Authenticator code', 6));
+      expect(await app.gateAnswer(base, form, '000000'), 'Wrong code.');
+      expect(await app.gateAnswer(base, form, '123456'), isNull);
+      expect(tokens.cookies, contains('open1'));
+
+      final stops = server.gateStops;
+      final c = await open(); // requests and the WebSocket
+      await c.send('Hello');
+      final speech = await app.api.speak('atlas', 'Hello.'); // a stream
+      await speech.bytes.drain<void>();
+      expect(server.gateStops, stops);
+
+      // The next start of the app needs no code.
+      final (again, _) = await makeApp({'address': server.address});
+      (again.tokens as MemoryTokens)
+        ..token = tokens.token
+        ..cookies = tokens.cookies;
+      await again.start();
+      await until(() => again.online && again.boot != null, what: 'the second start');
+      await again.signOut();
+    });
+
+    test('when the gate closes again, the app asks for a code and stays signed in', () async {
+      server.gateCode = '123456';
+      final base = parseServerAddress(server.address)!;
+      Future<void> code(GateRequired g) async =>
+          expect(await app.gateAnswer(base, await app.gateForm(base, g), '123456'), isNull);
+      try {
+        await app.signIn(base, FakeServer.password);
+      } on GateRequired catch (g) {
+        await code(g);
+      }
+      final c = await open();
+      server.gateRound = 2;
+      await server.sockets.single.close();
+      await until(() => app.gate != null, what: 'the gate', ms: 15000);
+      expect(app.phase, Phase.signedIn);
+      expect(tokens.token, FakeServer.token);
+      await code(app.gate!);
+      expect(app.gate, isNull);
+      await until(() => c.attached, what: 'going on', ms: 15000);
+    });
+
+    test('gate cookies stay with their server', () {
+      final jar = CookieJar('https://a.example.com')..take('x=1; Path=/; Secure; Max-Age=60');
+      expect(jar.header(Uri.parse('https://a.example.com/api')), 'x=1');
+      expect(jar.header(Uri.parse('wss://a.example.com/ws')), 'x=1');
+      for (final other in ['http://a.example.com', 'https://b.example.com', 'https://a.example.com:444']) {
+        expect(jar.header(Uri.parse(other)), isNull, reason: other);
+      }
+      expect(CookieJar.decode('https://b.example.com', jar.encode()).isEmpty, isTrue);
+      expect(CookieJar.decode('https://a.example.com', jar.encode()).isEmpty, isFalse);
+      jar.take('x=; Max-Age=0');
+      expect(jar.isEmpty, isTrue);
+      const evil = '<form method="post" action="https://evil.example/x"><input name="code"></form>';
+      expect(GateForm.read(Uri.parse('https://a.example.com/login'), evil), isNull);
+    });
+
     test('a password change keeps this device signed in with the new token', () async {
       final c = await open();
       await expectLater(app.changePassword('nope', 'x'), throwsA(isA<ApiException>()));
@@ -151,8 +229,10 @@ void main() {
       final old = server.sockets.single;
       await app.changePassword(FakeServer.password, 'another-password');
       expect(tokens.token, 'hamt_new');
-      await until(() => server.sockets.length == 1 && !identical(server.sockets.single, old) && c.attached,
-          what: 'reconnecting');
+      await until(
+        () => server.sockets.length == 1 && !identical(server.sockets.single, old) && c.attached,
+        what: 'reconnecting',
+      );
       expect(app.phase, Phase.signedIn);
       await c.send('Still here?');
     });

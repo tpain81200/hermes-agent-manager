@@ -118,8 +118,11 @@ class Vad {
     return math.sqrt(sum / f.length);
   }
 
+  /// Only the loudness, without looking for speech.
+  double measure(Float32List f) => level = _rms(f);
+
   VadEvent? push(Float32List f, {bool playing = false}) {
-    final r = level = _rms(f);
+    final r = measure(f);
     if (r < floor) {
       floor += (r - floor) * 0.2;
     } else if (speaking) {
@@ -234,8 +237,9 @@ final _strong = RegExp(r'(\*\*|__|~~)');
 final _emOpen = RegExp(r'(^|[\s(])[*_](?=\S)');
 final _emClose = RegExp(r'(\S)[*_](?=[\s).,;:!?]|$)');
 final _emoji = RegExp(
-    '[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\u{2190}-\u{21FF}\u{FE0F}\u{200D}\u{20E3}]',
-    unicode: true);
+  '[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{2300}-\u{23FF}\u{2190}-\u{21FF}\u{FE0F}\u{200D}\u{20E3}]',
+  unicode: true,
+);
 final _space = RegExp(r'\s+');
 final _wordChar = RegExp(r'[\p{L}\p{N}]', unicode: true);
 
@@ -247,10 +251,7 @@ String speakable(String? md) {
   t = t
       .split('\n')
       .where((l) => !_tableRule.hasMatch(l))
-      .map((l) => l
-          .replaceFirst(_linePrefix, '')
-          .replaceFirstMapped(_tableRow, (m) => m[1]!)
-          .replaceAll(_cell, ', '))
+      .map((l) => l.replaceFirst(_linePrefix, '').replaceFirstMapped(_tableRow, (m) => m[1]!).replaceAll(_cell, ', '))
       .join('\n');
   t = t
       .replaceAllMapped(_inlineCode, (m) => m[1]!)
@@ -262,8 +263,9 @@ String speakable(String? md) {
 }
 
 final _abbr = RegExp(
-    r'(?:\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|no|approx|jr|sr|inc)|\b[a-z]|(?:^|\n)\s*\d{1,2})\.$',
-    caseSensitive: false);
+  r'(?:\b(?:mr|mrs|ms|dr|st|vs|etc|e\.g|i\.e|no|approx|jr|sr|inc)|\b[a-z]|(?:^|\n)\s*\d{1,2})\.$',
+  caseSensitive: false,
+);
 final _sentenceEnd = RegExp('[.!?…]+["\'”’)\\]*_]*\\s+|\\n+');
 final _nextEnd = RegExp('[.!?…]["\'”’)\\]]*\\s|\\n');
 final _settledEnd = RegExp('[.!?…]["\'”’)\\]*_]*\\s*\$');
@@ -310,7 +312,8 @@ class SentenceCutter {
       final s = m[0]!, end = m.end, head = b.substring(0, m.start + 1);
       if (!s.startsWith('\n') && _abbr.hasMatch(head)) continue;
       // "Yes. " waits for its neighbour when that is already here.
-      if (head.trim().length < 12 && !s.contains('\n') && end < b.length && _nextEnd.hasMatch(b.substring(end))) continue;
+      if (head.trim().length < 12 && !s.contains('\n') && end < b.length && _nextEnd.hasMatch(b.substring(end)))
+        continue;
       return (at: end, fence: false);
     }
     if (fence >= 0) return (at: fence, fence: true);
@@ -367,15 +370,26 @@ bool isEcho(String transcript, String spoken) {
 }
 
 const _stop = {
-  'stop', 'stop it', 'stop talking', 'ok stop', 'okay stop', 'be quiet', 'quiet', 'shut up', 'enough', 'thats enough',
-  'never mind', 'nevermind',
+  'stop',
+  'stop it',
+  'stop talking',
+  'ok stop',
+  'okay stop',
+  'be quiet',
+  'quiet',
+  'shut up',
+  'enough',
+  'thats enough',
+  'never mind',
+  'nevermind',
 };
 bool isStopPhrase(String t) => _stop.contains(words(t).join(' '));
 
-final Set<String> _openEnd = ('a about after an and as at because before but by for from if in into is like my of on or '
-        'our so than that the their then to uh um er unless until was when where which while with your')
-    .split(' ')
-    .toSet();
+final Set<String> _openEnd =
+    ('a about after an and as at because before but by for from if in into is like my of on or '
+            'our so than that the their then to uh um er unless until was when where which while with your')
+        .split(' ')
+        .toSet();
 final _trailing = RegExp(r'[,;:\-–—…]$|\.\.\.$');
 
 /// Does it sound finished? A trailing "and", "the", "um" or comma means the person is still thinking.

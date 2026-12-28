@@ -53,6 +53,11 @@ kotlin {
     }
 }
 
+dependencies {
+    implementation("androidx.core:core-telecom:1.0.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+}
+
 flutter {
     source = "../.."
 }

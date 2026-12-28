@@ -34,16 +34,33 @@ abstract interface class Clip {
   void stop();
 }
 
+/// A recording that is playing.
+abstract interface class Track {
+  Duration get length;
+  Duration get position;
+  bool get paused;
+  set paused(bool v);
+  set speed(double v);
+  void seek(Duration to);
+
+  /// Completes at the end or after [stop].
+  Future<void> get done;
+  void stop();
+}
+
 abstract interface class Sound {
   Future<void> open({required bool call});
   Clip clip(int rate);
 
-  /// Plays a whole file (WAV, MP3, OGG, FLAC, M4A). Completes when it ends or [stopFile] is called.
-  Future<void> playFile(Uint8List bytes);
-  void stopFile();
+  /// Plays a whole file (WAV, MP3, OGG, FLAC). Throws [MicException] with a message for the user.
+  Future<Track> openFile(Uint8List bytes);
 }
 
 class DeviceMic implements Mic {
+  DeviceMic({this.phoneRoutes});
+
+  /// True when the phone's own call system decides where the sound goes (car, headset, loudspeaker).
+  final bool Function()? phoneRoutes;
   AudioRecorder? _rec;
 
   @override
@@ -54,30 +71,34 @@ class DeviceMic implements Mic {
       if (!await rec.hasPermission()) {
         throw MicException('The app may not use the microphone. Allow it in the system settings, then try again.');
       }
-      return await rec.startStream(RecordConfig(
-        encoder: AudioEncoder.pcm16bits,
-        sampleRate: 16000,
-        numChannels: 1,
-        echoCancel: call,
-        noiseSuppress: true,
-        autoGain: call,
-        androidConfig: call
-            ? const AndroidRecordConfig(
-                audioSource: AndroidAudioSource.voiceCommunication,
-                audioManagerMode: AudioManagerMode.modeInCommunication,
-                speakerphone: true,
-              )
-            : const AndroidRecordConfig(),
-      ));
+      return await rec.startStream(
+        RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+          echoCancel: call,
+          noiseSuppress: true,
+          autoGain: call,
+          androidConfig: call
+              ? AndroidRecordConfig(
+                  audioSource: AndroidAudioSource.voiceCommunication,
+                  audioManagerMode: AudioManagerMode.modeInCommunication,
+                  speakerphone: !(phoneRoutes?.call() ?? false),
+                )
+              : const AndroidRecordConfig(),
+        ),
+      );
     } on MicException {
       await stop();
       rethrow;
     } on Exception catch (e) {
       await stop();
-      throw MicException(Platform.isLinux
-          ? 'Could not start the microphone. On Linux the app needs the "parecord" and "pactl" programs '
-              '(package pulseaudio-utils).'
-          : 'Could not start the microphone${e is PlatformException && e.message != null ? ': ${e.message}' : '.'}');
+      throw MicException(
+        Platform.isLinux
+            ? 'Could not start the microphone. On Linux the app needs the "parecord" and "pactl" programs '
+                  '(package pulseaudio-utils).'
+            : 'Could not start the microphone${e is PlatformException && e.message != null ? ': ${e.message}' : '.'}',
+      );
     }
   }
 
@@ -98,7 +119,6 @@ class DeviceMic implements Mic {
 class DeviceSound implements Sound {
   final _engine = SoLoud.instance;
   bool? _forCall;
-  SoundHandle? _file;
 
   @override
   Future<void> open({required bool call}) async {
@@ -109,8 +129,7 @@ class DeviceSound implements Sound {
       sampleRate: 24000,
       bufferSize: 1024,
       channels: Channels.mono,
-      androidAAudioAttributes:
-          call ? AndroidAAudioAttributes.voiceCommunication : AndroidAAudioAttributes.mediaMusic,
+      androidAAudioAttributes: call ? AndroidAAudioAttributes.voiceCommunication : AndroidAAudioAttributes.mediaMusic,
     );
     _forCall = call;
   }
@@ -119,30 +138,59 @@ class DeviceSound implements Sound {
   Clip clip(int rate) => _SoLoudClip(_engine, rate);
 
   @override
-  Future<void> playFile(Uint8List bytes) async {
+  Future<Track> openFile(Uint8List bytes) async {
     await open(call: false);
-    stopFile();
-    final AudioSource source;
     try {
-      source = await _engine.loadMem('clip-${DateTime.now().microsecondsSinceEpoch}', bytes);
+      final source = await _engine.loadMem('clip-${DateTime.now().microsecondsSinceEpoch}', bytes);
+      return _SoLoudTrack(_engine, source, _engine.play(source));
     } on Exception {
       throw MicException('This device cannot play this kind of recording.');
     }
-    try {
-      // Also over when the engine is closed, for example because a call starts.
-      final ended = source.allInstancesFinished.first.then((_) {}, onError: (Object _) {});
-      _file = _engine.play(source);
-      await ended;
-    } finally {
-      if (_engine.isInitialized) await _engine.disposeSource(source);
-    }
+  }
+}
+
+class _SoLoudTrack implements Track {
+  _SoLoudTrack(this._engine, this._source, this._handle) {
+    // Also over when the engine is closed, for example because a call starts.
+    _source.allInstancesFinished.first.then((_) => _finish(), onError: (_) => _finish());
+  }
+
+  final SoLoud _engine;
+  final AudioSource _source;
+  final SoundHandle _handle;
+  final _done = Completer<void>();
+  bool get _on => !_done.isCompleted && _engine.isInitialized;
+
+  @override
+  Duration get length => _on ? _engine.getLength(_source) : Duration.zero;
+  @override
+  Duration get position => _on ? _engine.getPosition(_handle) : Duration.zero;
+  @override
+  bool get paused => _on && _engine.getPause(_handle);
+  @override
+  set paused(bool v) {
+    if (_on) _engine.setPause(_handle, v);
   }
 
   @override
-  void stopFile() {
-    final f = _file;
-    _file = null;
-    if (f != null && _engine.isInitialized) unawaited(_engine.stop(f));
+  set speed(double v) {
+    if (_on) _engine.setRelativePlaySpeed(_handle, v);
+  }
+
+  @override
+  void seek(Duration to) {
+    if (_on) _engine.seek(_handle, to);
+  }
+
+  @override
+  Future<void> get done => _done.future;
+  @override
+  void stop() => _finish();
+
+  void _finish() {
+    if (_done.isCompleted) return;
+    _done.complete();
+    if (_engine.isInitialized) unawaited(_engine.disposeSource(_source));
   }
 }
 

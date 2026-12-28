@@ -144,7 +144,7 @@ export function dateLong(t) {
   if (b === 'Today' || b === 'Yesterday') return b;
   return fmt({ weekday: 'long', month: 'long', day: 'numeric' }).format(d);
 }
-export function fullStamp(t) { const d = toDate(t); return d ? fmt({ dateStyle: 'medium', timeStyle: 'short' }).format(d) + ' CT' : ''; }
+export function fullStamp(t) { const d = toDate(t); return d ? fmt({ dateStyle: 'medium', timeStyle: 'short' }).format(d) : ''; }
 export function sameDay(a, b) { const x = toDate(a), y = toDate(b); return x && y && dayKey(x) === dayKey(y); }
 export function ago(t) {
   const d = toDate(t); if (!d) return '—';

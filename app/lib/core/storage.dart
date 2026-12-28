@@ -1,6 +1,7 @@
 /// What the app keeps on the device: the sign-in token in the platform's secure storage, preferences next to it.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -13,10 +14,14 @@ abstract interface class TokenStore {
   /// False when this device has no working secure storage; the sign-in then lasts until the app closes.
   Future<bool> write(String token);
   Future<void> clear();
+
+  /// Cookies of a login page in front of the server (gate.dart).
+  Future<String?> readGate();
+  Future<void> writeGate(String? cookies);
 }
 
 class SecureTokenStore implements TokenStore {
-  static const _key = 'server_token';
+  static const _key = 'server_token', _gateKey = 'gate_cookies';
   // Without this macOS needs a provisioning profile just to use its key chain.
   final _store = const FlutterSecureStorage(mOptions: MacOsOptions(usesDataProtectionKeychain: false));
 
@@ -47,6 +52,24 @@ class SecureTokenStore implements TokenStore {
       // Nothing was stored.
     }
   }
+
+  @override
+  Future<String?> readGate() async {
+    try {
+      return await _store.read(key: _gateKey);
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> writeGate(String? cookies) async {
+    try {
+      cookies == null ? await _store.delete(key: _gateKey) : await _store.write(key: _gateKey, value: cookies);
+    } on PlatformException {
+      // Without secure storage the code is asked for again after a restart.
+    }
+  }
 }
 
 /// Simple values. Loaded once at start, then read without waiting.
@@ -58,11 +81,32 @@ class Prefs {
   String get address => _p.getString('address') ?? '';
   set address(String v) => _p.setString('address', v);
 
-  String get theme => _p.getString('theme') ?? 'dark';
+  /// Anything else a page remembers, by the same names as in the web app.
+  T get<T>(String key, T other) {
+    final s = _p.getString('ham.$key');
+    if (s == null) return other;
+    final v = jsonDecode(s);
+    return v is T ? v : other;
+  }
+
+  void set(String key, Object? value) => _p.setString('ham.$key', jsonEncode(value));
+
+  /// 'dark' or 'light'
+  String get theme => _p.getString('theme') == 'light' ? 'light' : 'dark';
   set theme(String v) => _p.setString('theme', v);
 
-  bool get showRuns => _p.getBool('chats.runs') ?? false;
-  set showRuns(bool v) => _p.setBool('chats.runs', v);
+  bool get ptt => _p.getBool('live.ptt') ?? false;
+  set ptt(bool v) => _p.setBool('live.ptt', v);
+
+  /// Register Live calls with the phone, for cars and headsets.
+  bool get car => _p.getBool('live.car') ?? false;
+  set car(bool v) => _p.setBool('live.car', v);
+
+  bool get face => _p.getBool('live.face') ?? true;
+  set face(bool v) => _p.setBool('live.face', v);
+
+  bool get notify => _p.getBool('live.notify') ?? true;
+  set notify(bool v) => _p.setBool('live.notify', v);
 
   bool get autoplay => _p.getBool('voice.autoplay') ?? true;
   set autoplay(bool v) => _p.setBool('voice.autoplay', v);

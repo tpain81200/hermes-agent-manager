@@ -3,28 +3,35 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
 import 'chat_controller.dart';
+import 'fmt.dart' as fmt;
+import 'gate.dart';
 import 'live_socket.dart';
 import 'models.dart';
+import 'native.dart';
+import 'router.dart';
 import 'storage.dart';
 
 enum Phase { starting, signedOut, signedIn }
 
 String deviceName() => switch (Platform.operatingSystem) {
-      'android' => 'Android app',
-      'ios' => 'iOS app',
-      'macos' => 'macOS app',
-      'windows' => 'Windows app',
-      _ => 'Linux app',
-    };
+  'android' => 'Android app',
+  'ios' => 'iOS app',
+  'macos' => 'macOS app',
+  'windows' => 'Windows app',
+  _ => 'Linux app',
+};
 
 class AppState extends ChangeNotifier {
-  AppState({required this.prefs, required this.tokens, this.httpClient, this.connect = connectWire});
+  AppState({required this.prefs, required this.tokens, this.httpClient, this.connect = connectWire}) {
+    router.addListener(notifyListeners); // lists show which page is open
+  }
 
   final Prefs prefs;
   final TokenStore tokens;
@@ -32,6 +39,7 @@ class AppState extends ChangeNotifier {
   /// Replaced in tests.
   final http.Client Function()? httpClient;
   final Connect connect;
+  final router = AppRouter();
 
   Phase phase = Phase.starting;
 
@@ -44,28 +52,62 @@ class AppState extends ChangeNotifier {
   List<Session> sessions = [];
   bool sessionsLoaded = false;
   List<OwnerRequest> ownerRequests = [];
+  List<Json> ownerRecent = [];
+
+  /// The server's clock minus this device's, in seconds.
+  double clockSkew = 0;
+  String terminalUrl = '';
+
+  /// A login page in front of the server wants a code before anything works again.
+  GateRequired? gate;
+
+  /// /api/status: gateway, bridge and the followed conversations.
+  Json status = const {};
+
+  /// Pinned, archived and hidden things, shared with the web app.
+  Json marks = const {};
+  List<Json> claudeRunning = [], claudeManaged = [];
+  Json claudeLimits = const {};
+
+  /// "The agent is done" after a call. Set by the page that can show it.
+  void Function(Json notice)? onNotice;
 
   Api get api => _api!;
   LiveSocket get socket => _socket!;
   bool get online => _socket?.connected.value ?? false;
 
   /// Can messages reach the agents right now?
-  bool get hermesConnected => boot?.bridgeConnected ?? false;
+  bool get hermesConnected => _hermes ?? boot?.bridgeConnected ?? false;
+  bool? _hermes;
+  bool get canWrite => boot?.allowWrites ?? false;
+  List<Agent> get profiles => boot?.profiles ?? const [];
+  int indexOf(String profile) => math.max(0, profiles.indexWhere((p) => p.id == profile));
   List<Agent> get agents => boot?.agents ?? const [];
 
   final _chats = <String, ({ChatController chat, int users})>{};
-  final _home = <String, ChatController>{};
-  Timer? _poll, _sessionsSoon;
+  Timer? _poll, _statusPoll, _sessionsSoon;
   StreamSubscription<Json>? _sub;
 
   Agent? agent(String id) => agents.where((a) => a.id == id).firstOrNull;
-  String labelOf(String profile) => agent(profile)?.label ?? profile;
-  String platformLabel(String source) => switch (boot?.platforms[source]) {
-        final String l => l,
-        _ => const {'cli': 'Terminal', 'tui': 'Terminal', 'cron': 'Scheduled', 'subagent': 'Sub-agent', 'webapp': 'Web'}[
-                source] ??
-            source,
-      };
+  String labelOf(String profile) => profiles.where((p) => p.id == profile).firstOrNull?.label ?? profile;
+
+  /// Is this agent working in its main conversation?
+  bool busy(Agent a) =>
+      asMap(asMap(status['watches'])['${a.id}:${a.chatId}'])['running'] == true ||
+      sessions.any((s) => s.profile == a.id && s.pinned && s.running);
+  Json get gateway => asMap(status['gateway']);
+  bool get gatewayUp => gateway['service'] == 'active' || gateway['pid_alive'] == true;
+  Json chatApp(String profile) => asMap(asMap(gateway['chat'])[profile]);
+  bool isChatApp(String source) => boot?.platforms.containsKey(source) ?? false;
+  static const _own = {
+    'cli': 'CLI', 'tui': 'TUI', 'gui': 'App', 'local': 'App', 'oneshot': 'One-shot', 'cron': 'Cron',
+    'subagent': 'Sub-agent', 'webapp': 'App', 'tool': 'Tool', 'acp': 'Editor', 'desktop': 'Desktop',
+    'kanban': 'Kanban', 'webhook': 'Webhook', 'a2a': 'Agent', //
+  };
+  String platformLabel(String source) =>
+      boot?.platforms[source] ??
+      _own[source] ??
+      (source.isEmpty ? '?' : source[0].toUpperCase() + source.substring(1).replaceAll('_', ' '));
 
   // ------------------------------------------------------------------------------------------ sign in / out
 
@@ -77,12 +119,55 @@ class AppState extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    _enter(Api(base, token: token, client: httpClient?.call()));
+    _enter(await _open(base, token));
+  }
+
+  CookieJar? _jar;
+
+  Future<Api> _open(Uri base, [String? token]) async {
+    var jar = _jar;
+    if (jar == null || jar.origin != base.origin) jar = _jar = CookieJar.decode(base.origin, await tokens.readGate());
+    final kept = jar;
+    return Api(
+      base,
+      token: token,
+      client: httpClient?.call(),
+      cookies: kept,
+      onCookies: () => unawaited(tokens.writeGate(kept.encode())),
+    );
+  }
+
+  /// The code form of the page in front of [base]. Works before and after sign-in.
+  Future<GateForm> gateForm(Uri base, GateRequired g) async {
+    final api = await _open(base);
+    try {
+      return await api.gateForm(g.page);
+    } finally {
+      api.close();
+    }
+  }
+
+  /// Null when the code was right, else what the page says.
+  Future<String?> gateAnswer(Uri base, GateForm form, String code) async {
+    final api = await _open(base);
+    try {
+      final no = await api.gateAnswer(form, code);
+      if (no != null) return no;
+    } finally {
+      api.close();
+    }
+    if (gate != null) {
+      gate = null;
+      notifyListeners();
+      _socket?.nudge();
+      unawaited(refresh());
+    }
+    return null;
   }
 
   /// Throws [ApiException] with a message for the user.
   Future<void> signIn(Uri base, String password) async {
-    final api = Api(base, client: httpClient?.call());
+    final api = await _open(base);
     try {
       await api.check();
       final token = await api.signIn(password, deviceName());
@@ -101,17 +186,32 @@ class AppState extends ChangeNotifier {
     _api = api
       ..onSignedOut = () {
         if (_passwordChange == null) unawaited(_drop('Please sign in again.'));
+      }
+      ..onGate = (g) {
+        if (gate != null || phase != Phase.signedIn) return;
+        gate = g;
+        notifyListeners();
       };
-    final socket = _socket = LiveSocket(api.socketUrl, () => api.authHeaders,
-        connect: connect, onSignedOut: () => unawaited(_socketRefused()));
+    final socket = _socket = LiveSocket(
+      api.socketUrl,
+      () => api.authHeaders,
+      connect: connect,
+      onSignedOut: () => unawaited(_socketRefused()),
+      onRefused: () => unawaited(loadStatus()),
+    );
     phase = Phase.signedIn;
     error = null;
     socket.connected.addListener(_onConnection);
     _sub = socket.messages.listen(_onMessage);
     socket.start();
     _poll = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(refresh()));
+    _statusPoll = Timer.periodic(const Duration(seconds: 10), (_) => unawaited(loadStatus()));
+    if (prefs.get<num>('live.lastNotice', 0) == 0)
+      prefs.set('live.lastNotice', DateTime.now().millisecondsSinceEpoch / 1000);
     notifyListeners();
     unawaited(refresh());
+    unawaited(loadMarks());
+    unawaited(_loadClaude());
   }
 
   Future<void> signOut() async {
@@ -125,6 +225,8 @@ class AppState extends ChangeNotifier {
       }
     }
     await _drop(null);
+    _jar = null;
+    await tokens.writeGate(null);
   }
 
   /// The server closed the live socket because of its token. After a password change there is a new one.
@@ -166,9 +268,18 @@ class AppState extends ChangeNotifier {
 
   Future<void> _drop(String? why) async {
     if (phase != Phase.signedIn) return;
+    _waited(null);
     phase = Phase.signedOut;
     notice = why;
     _poll?.cancel();
+    _statusPoll?.cancel();
+    gate = null;
+    _hermes = null;
+    status = marks = claudeLimits = const {};
+    claudeRunning = [];
+    claudeManaged = [];
+    _ccWatched.clear();
+    router.reset();
     _sessionsSoon?.cancel();
     unawaited(_sub?.cancel());
     _socket?.connected.removeListener(_onConnection);
@@ -178,7 +289,6 @@ class AppState extends ChangeNotifier {
       e.chat.shutDown();
     }
     _chats.clear();
-    _home.clear();
     boot = null;
     sessions = [];
     sessionsLoaded = false;
@@ -190,7 +300,80 @@ class AppState extends ChangeNotifier {
   // ------------------------------------------------------------------------------------------ data
 
   Future<void> refresh() async {
-    await Future.wait([loadBoot(), loadSessions(), loadOwnerRequests()]);
+    await Future.wait([loadBoot(), loadStatus(), loadSessions(), loadOwnerRequests()]);
+  }
+
+  Future<void> loadStatus() async {
+    final api = _api;
+    if (api == null || phase != Phase.signedIn) return;
+    try {
+      final s = await api.get('/api/status');
+      if (!identical(api, _api) || phase != Phase.signedIn) return;
+      status = s;
+      notifyListeners();
+    } on ApiException {
+      // Shown as offline.
+    }
+  }
+
+  Future<void> loadMarks() async {
+    try {
+      marks = await api.get('/api/prefs');
+      notifyListeners();
+    } on ApiException {
+      // Older server.
+    }
+  }
+
+  /// kind: pins, archived or hidden.
+  bool marked(String kind, String key) {
+    final v = asMap(marks[kind])[key];
+    return v != null && v != false;
+  }
+
+  Future<void> mark(String kind, String key, bool on) async {
+    marks = await api.post('/api/prefs', {'kind': kind, 'key': key, 'value': on});
+    notifyListeners();
+  }
+
+  // ------------------------------------------------------------------------------------------ Claude Code
+
+  /// Names this app to the server, so that only one place drives a session at a time.
+  final String clientId = () {
+    final r = math.Random.secure();
+    return 'c${[for (var i = 0; i < 12; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join()}';
+  }();
+  final _ccWatched = <String>{};
+
+  Future<Json> cc(String op, [Json more = const {}, Duration timeout = const Duration(seconds: 90)]) =>
+      socket.request({'op': op, 'client': clientId, ...more}, timeout: timeout);
+
+  /// Live messages of a session (`cc`, `cc_state`) from now on; its state as it is.
+  Future<Json> ccAttach(String sid) async {
+    _ccWatched.add(sid);
+    return asMap((await cc('cc.attach', {'sid': sid}))['state']);
+  }
+
+  void ccDetach(String sid) {
+    _ccWatched.remove(sid);
+    if (phase == Phase.signedIn) socket.send({'op': 'cc.detach', 'client': clientId, 'sid': sid});
+  }
+
+  /// States that arrive when the connection is back.
+  final ccAttached = ValueNotifier<(String, Json)?>(null);
+
+  Future<void> _loadClaude() async {
+    final api = _api!;
+    try {
+      final (r, l) = await (api.get('/api/claude/running'), api.get('/api/claude/live')).wait;
+      if (!identical(api, _api) || phase != Phase.signedIn) return;
+      claudeRunning = asMaps(r['running']);
+      claudeManaged = asMaps(l['sessions']);
+      claudeLimits = l;
+      notifyListeners();
+    } on ParallelWaitError {
+      // No Claude Code on this server.
+    }
   }
 
   Future<void> loadBoot() async {
@@ -200,8 +383,9 @@ class AppState extends ChangeNotifier {
       final b = Bootstrap.from(await api.get('/api/bootstrap'));
       if (!identical(api, _api) || phase != Phase.signedIn) return;
       boot = b;
+      _hermes = b.bridgeConnected;
+      fmt.setZone(b.timezone);
       error = null;
-      _followHomeChats();
     } on ApiException catch (e) {
       error = e.message;
     }
@@ -226,37 +410,95 @@ class AppState extends ChangeNotifier {
     final api = _api;
     if (api == null) return;
     try {
-      _setOwner((await api.get('/api/owner-input'))['pending']);
+      _setOwner(await api.get('/api/owner-input'));
     } on ApiException {
       // Older or limited server: no private requests.
     }
   }
 
-  void _setOwner(Object? pending) {
-    ownerRequests = asMaps(pending).map(OwnerRequest.from).where((r) => r.id.isNotEmpty).toList();
+  void _setOwner(Json snap) {
+    final now = snap['now'];
+    if (now is num) clockSkew = now - DateTime.now().millisecondsSinceEpoch / 1000;
+    terminalUrl = asText(snap['terminal_url']);
+    ownerRecent = asMaps(snap['recent']);
+    ownerRequests = asMaps(snap['pending']).map(OwnerRequest.from).where((r) => r.id.isNotEmpty).toList();
     if (phase == Phase.signedIn) notifyListeners();
   }
 
   Future<void> answerOwner(OwnerRequest r, Json answer) async {
     await api.post('/api/owner-input/respond', {'id': r.id, 'profile': r.profile, ...answer});
-    ownerRequests = [for (final x in ownerRequests) if (x.id != r.id) x];
+    ownerRequests = [
+      for (final x in ownerRequests)
+        if (x.id != r.id) x,
+    ];
     notifyListeners();
   }
 
   void _onConnection() {
-    if (online) unawaited(refresh());
+    if (online) {
+      unawaited(refresh());
+      unawaited(catchUpNotices());
+      for (final sid in _ccWatched) {
+        cc('cc.attach', {'sid': sid}).then((r) => ccAttached.value = (sid, asMap(r['state']))).ignore();
+      }
+    }
     notifyListeners();
   }
 
   void _onMessage(Json m) {
     switch (m['type']) {
-      case 'gateway' || 'routes' || 'settings':
+      case 'gateway':
+        _hermes = m['connected'] == true;
+        notifyListeners();
         unawaited(loadBoot());
+      case 'routes' || 'settings':
+        unawaited(loadBoot());
+      case 'claude_running':
+        claudeRunning = asMaps(m['running']);
+        notifyListeners();
+      case 'cc_managed':
+        claudeManaged = asMaps(m['sessions']);
+        notifyListeners();
+      case 'notice':
+        _notice(asMap(m['notice']));
       case 'sessions_changed':
         _sessionsSoon?.cancel();
         _sessionsSoon = Timer(const Duration(milliseconds: 400), () => unawaited(loadSessions()));
       case 'owner_input':
-        _setOwner(m['pending']);
+        _setOwner(m);
+    }
+  }
+
+  final _waiting = <String>{};
+
+  /// The agent works on after a call: keeps the connection until its notice arrives.
+  void waitFor(String profile) {
+    _waiting.add(profile);
+    unawaited(Native.wait('${labelOf(profile)} is still working'));
+  }
+
+  void _waited(String? profile) {
+    if (_waiting.isEmpty) return;
+    profile == null ? _waiting.clear() : _waiting.remove(profile);
+    if (_waiting.isEmpty) unawaited(Native.waitEnd());
+  }
+
+  void _notice(Json n) {
+    _waited(asText(n['profile']));
+    final at = n['at'] as num? ?? 0;
+    if (at <= prefs.get<num>('live.lastNotice', 0)) return; // seen before the connection dropped
+    prefs.set('live.lastNotice', at);
+    if (prefs.notify) onNotice?.call(n);
+  }
+
+  /// What ended while the app had no connection.
+  Future<void> catchUpNotices() async {
+    try {
+      final j = await api.get('/api/live/notices', {'after': '${prefs.get<num>('live.lastNotice', 0)}'});
+      final all = asMaps(j['notices']);
+      all.skip(math.max(0, all.length - 3)).forEach(_notice);
+    } on ApiException {
+      // Older server.
     }
   }
 
@@ -277,7 +519,10 @@ class AppState extends ChangeNotifier {
       _chats[key] = (chat: have.chat, users: have.users + 1);
       return have.chat;
     }
-    final c = ChatController(api, socket, profile, sessionId)..follow();
+    final c = ChatController(api, socket, profile, sessionId)
+      ..platformLabel = platformLabel
+      ..hermesUp = (() => hermesConnected)
+      ..follow();
     _chats[key] = (chat: c, users: 1);
     return c;
   }
@@ -294,25 +539,6 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Follow each agent's main conversation, so the home screen shows who is working and who needs a tap.
-  /// The server allows 16 followed conversations per connection; 10 leaves room for opened ones.
-  void _followHomeChats() {
-    final want = {for (final a in agents.where((a) => a.chatId != null).take(10)) a.id: a.chatId!};
-    for (final id in _home.keys.toList()) {
-      final c = _home[id]!;
-      if (want[id] == c.sessionId) continue;
-      _home.remove(id);
-      c.removeListener(notifyListeners);
-      release(c);
-    }
-    want.forEach((id, chat) {
-      if (_home.containsKey(id)) return;
-      _home[id] = acquire(id, chat)..addListener(notifyListeners);
-    });
-  }
-
-  ChatController? homeChat(String agentId) => _home[agentId];
-
   /// The conversation for a Live call: the agent's main one, or a new one.
   Future<String> liveSession(String profile) async {
     final j = await api.post('/api/live/session', {'profile': profile});
@@ -325,6 +551,7 @@ class AppState extends ChangeNotifier {
     final j = await api.post('/api/chat/new', {'profile': profile});
     final id = asText(j['session_id']);
     if (id.isEmpty) throw ApiException('The server did not open a conversation.');
+    await loadBoot();
     unawaited(loadSessions());
     return id;
   }

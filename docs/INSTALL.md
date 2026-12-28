@@ -12,6 +12,8 @@ you, and is gone once a password exists. Without a browser: `./ham password`. Th
 
 ## Reach it from other devices
 
+Step by step, with the app: [CONNECT.md](CONNECT.md).
+
 The server listens on `127.0.0.1:9121` only.
 
 **Tailscale (easiest).** `./ham tailscale` publishes it inside your own Tailscale network with HTTPS. The name is found by itself.

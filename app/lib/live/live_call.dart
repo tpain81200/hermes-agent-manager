@@ -40,6 +40,23 @@ class _Job {
   String? text;
 }
 
+/// Something said that was not handed over yet.
+class _Said {
+  _Said(this.job, {required this.over, required this.playing});
+  final _Job job;
+  final bool over, playing;
+}
+
+/// Push to talk: what is recorded while the button is down.
+class _Hold {
+  _Hold({required this.over});
+  final bool over;
+  final frames = <Float32List>[];
+  final clock = Stopwatch()..start();
+  int tail = 0;
+  bool latched = false;
+}
+
 class LiveCall extends ChangeNotifier {
   LiveCall({
     required this.chat,
@@ -51,6 +68,8 @@ class LiveCall extends ChangeNotifier {
     this.privateRequestOpen,
     this.pause = TurnPause.normal,
     this.talkOver = true,
+    this.ptt = false,
+    this.hangUp,
   }) {
     speaker = Speaker(sound, speak, onChange: _refresh, onProblem: _note);
   }
@@ -67,10 +86,21 @@ class LiveCall extends ChangeNotifier {
 
   /// May talking interrupt the reply? Otherwise only a tap does.
   final bool talkOver;
+
+  /// Push to talk: the microphone only counts while the button is held.
+  bool ptt;
+
+  /// Tells the server that the call is over, with words that were not delivered yet. True: the agent works on.
+  final Future<bool> Function(String text, {required bool interrupted})? hangUp;
+
+  /// For the page: the agent works on, or the last words were lost.
+  void Function(String message, {required bool failed})? onHungUp;
   late final Speaker speaker;
 
   static const _speculateMs = 300; // transcribe this soon into a pause; thrown away when the person goes on
   static const _maxUtteranceMs = 90000;
+  static const _tapMs = 300; // a shorter press keeps listening until the next tap
+  static const _tailFrames = 10; // the last syllable after letting go still counts (0.2 s)
 
   final vad = Vad();
   final _framer = PcmFramer();
@@ -91,6 +121,10 @@ class LiveCall extends ChangeNotifier {
   Timer? _timer, _settle;
   bool _ready = false, _awaiting = false, _drop = false, _talkedOver = false;
   int _transcribing = 0, _nudges = 0;
+  final _unsent = <_Said>[];
+  _Hold? _hold;
+  bool get holding => _hold != null;
+  bool get latched => _hold?.latched ?? false;
   _Job? _spec;
   String _segment = '', _spoken = '';
   DateTime _quietSince = DateTime.now(), _lastEvent = DateTime.now();
@@ -98,7 +132,11 @@ class LiveCall extends ChangeNotifier {
   Future<void> _chain = Future.value();
 
   /// Loudness between 0 and 1, for the circle.
-  double get level => muted || !_ready ? 0 : (vad.level * 9).clamp(0, 1).toDouble();
+  double get level => state == CallState.speaking
+      ? speaker.loudness
+      : muted || !_ready || (ptt && _hold == null)
+      ? 0
+      : (vad.level * 9).clamp(0, 1).toDouble();
 
   // ------------------------------------------------------------------------------------------ start / end
 
@@ -107,9 +145,11 @@ class LiveCall extends ChangeNotifier {
       await sound.open(call: true);
       final pcm = await mic.start(call: true);
       if (ended) return unawaited(mic.stop());
-      _micSub = pcm.listen(_onPcm,
-          onDone: () => end('The microphone was disconnected.'),
-          onError: (Object _) => end('The microphone stopped working.'));
+      _micSub = pcm.listen(
+        _onPcm,
+        onDone: () => end('The microphone was disconnected.'),
+        onError: (Object _) => end('The microphone stopped working.'),
+      );
     } on MicException catch (e) {
       return end(e.message);
     } on Exception {
@@ -127,6 +167,7 @@ class LiveCall extends ChangeNotifier {
 
   void end([String? message]) {
     if (ended) return;
+    if (_ready) unawaited(_handOver());
     ended = true;
     endMessage = message;
     _timer?.cancel();
@@ -137,6 +178,43 @@ class LiveCall extends ChangeNotifier {
     unawaited(_micSub?.cancel());
     unawaited(mic.stop());
     notifyListeners();
+  }
+
+  /// The agent finishes its work after the call. What was said just before hanging up is still sent.
+  Future<void> _handOver() async {
+    _finishOpen();
+    final waiting = [..._unsent];
+    _unsent.clear();
+    final tell = hangUp;
+    if (tell == null) return;
+    final said = <String>[];
+    var over = false;
+    for (final u in waiting) {
+      var text = '';
+      try {
+        text = await u.job.result;
+      } on ApiException {
+        continue;
+      }
+      if (words(text).isEmpty || (u.playing && isEcho(text, _heard))) continue;
+      said.add(text);
+      over |= u.over;
+    }
+    try {
+      if (await tell(said.join(' '), interrupted: over)) onHungUp?.call('', failed: false);
+    } on ApiException catch (e) {
+      if (said.isNotEmpty) onHungUp?.call('Your last words were not sent: ${e.message}', failed: true);
+    }
+  }
+
+  /// Ends the turn that is being spoken, and sends it.
+  void _finishOpen() {
+    if (held) return;
+    if (vad.speaking) {
+      _finishUtterance();
+    } else if (_hold != null) {
+      _finishHold();
+    }
   }
 
   @override
@@ -159,6 +237,7 @@ class LiveCall extends ChangeNotifier {
   @visibleForTesting
   void onFrame(Float32List f) {
     if (ended) return;
+    if (ptt) return _onHoldFrame(f);
     if (muted || held) {
       if (vad.speaking || vad.maybe) _dropUtterance();
       return;
@@ -188,6 +267,59 @@ class LiveCall extends ChangeNotifier {
     }
   }
 
+  /// Everything between press and release is sent, however noisy it is. No guessing about pauses.
+  void _onHoldFrame(Float32List f) {
+    vad.measure(f);
+    final h = _hold;
+    if (h == null) return;
+    if (held) {
+      _hold = null;
+      return _refresh();
+    }
+    h.frames.add(f);
+    if ((h.tail > 0 && --h.tail == 0) || h.frames.length * kFrameMs > _maxUtteranceMs) _finishHold();
+  }
+
+  void press() {
+    if (!_ready || ended || held || !ptt) return;
+    final h = _hold;
+    if (h != null) {
+      // The second tap of tap-to-talk.
+      if (h.tail == 0) h.tail = _tailFrames;
+      h.latched = false;
+      return;
+    }
+    _hold = _Hold(over: speaker.busy);
+    if (speaker.busy) speaker.pause();
+    note = '';
+    _refresh();
+  }
+
+  void release() {
+    final h = _hold;
+    if (h == null || h.tail > 0 || h.latched) return;
+    h.clock.elapsedMilliseconds < _tapMs ? h.latched = true : h.tail = _tailFrames;
+    _refresh();
+  }
+
+  void _finishHold() {
+    final h = _hold!;
+    _hold = null;
+    if (h.frames.length * kFrameMs < 300) {
+      if (speaker.paused) speaker.resume();
+      return _refresh();
+    }
+    _submit(_Said(_start(h.frames), over: h.over, playing: false));
+  }
+
+  void setPtt(bool on) {
+    _finishOpen();
+    ptt = on;
+    vad.reset();
+    if (on && muted) setMuted(false);
+    _refresh();
+  }
+
   void _dropUtterance() {
     vad.reset();
     _spec = null;
@@ -209,21 +341,28 @@ class LiveCall extends ChangeNotifier {
     _spec = null;
     _talkedOver = false;
     final u = vad.finish();
-    final job = spec ?? _start(u.frames);
+    _submit(_Said(spec ?? _start(u.frames), over: over, playing: u.duringPlayback));
+  }
+
+  void _submit(_Said s) {
+    _unsent.add(s);
     _transcribing++;
     _refresh();
     // When the person speaks twice quickly, the second waits until the first was handed over.
     _chain = _chain.then((_) async {
       var text = '';
       try {
-        text = await job.result;
+        text = await s.job.result;
       } on ApiException catch (e) {
         _note('Did not catch that: ${e.message}');
       }
       _transcribing--;
-      if (!ended) await _said(text, over: over, playing: u.duringPlayback);
+      // Hanging up takes over what is still here.
+      if (_unsent.remove(s) && !ended) await _said(text, over: s.over, playing: s.playing);
     });
   }
+
+  String get _heard => _spoken.length > 1500 ? _spoken.substring(_spoken.length - 1500) : _spoken;
 
   Future<void> _said(String text, {required bool over, required bool playing}) async {
     void carryOn() {
@@ -231,8 +370,7 @@ class LiveCall extends ChangeNotifier {
       _refresh();
     }
 
-    final heard = _spoken.length > 1500 ? _spoken.substring(_spoken.length - 1500) : _spoken;
-    if (words(text).isEmpty || (playing && isEcho(text, heard))) return carryOn();
+    if (words(text).isEmpty || (playing && isEcho(text, _heard))) return carryOn();
     captionYou = text;
     if (held) {
       note = 'Not sent. Tap an answer on the card first.';
@@ -347,7 +485,7 @@ class LiveCall extends ChangeNotifier {
   void _tick() {
     if (ended) return;
     final now = DateTime.now();
-    if (speaker.busy || vad.speaking) _quietSince = now;
+    if (speaker.busy || vad.speaking || _hold != null) _quietSince = now;
     // A reply that came while the connection was down has no events left: read it from the stored messages.
     final silent = now.difference(_lastEvent);
     if (_awaiting && !chat.running && chat.socket.connected.value && silent.inSeconds >= 6) {
@@ -376,7 +514,7 @@ class LiveCall extends ChangeNotifier {
     if (!_ready) return CallState.connecting;
     if (!chat.socket.connected.value) return CallState.reconnecting;
     if (held) return CallState.waiting;
-    if (vad.speaking) return CallState.hearing;
+    if (vad.speaking || _hold != null) return CallState.hearing;
     if (_transcribing > 0) return CallState.transcribing;
     if (speaker.busy && !speaker.paused) return CallState.speaking;
     if (chat.running || _awaiting) return tool != null ? CallState.working : CallState.thinking;
@@ -388,7 +526,11 @@ class LiveCall extends ChangeNotifier {
     final s = _compute();
     if (s != state) {
       const busy = {
-        CallState.working, CallState.speaking, CallState.transcribing, CallState.hearing, CallState.thinking,
+        CallState.working,
+        CallState.speaking,
+        CallState.transcribing,
+        CallState.hearing,
+        CallState.thinking,
       };
       if (s == CallState.transcribing || (s == CallState.thinking && !busy.contains(state))) busySince = DateTime.now();
       state = s;
@@ -406,6 +548,9 @@ class LiveCall extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// A remark under the captions.
+  void say(String text) => _note(text);
+
   void _note(String text) {
     note = text;
     _refresh();
@@ -420,9 +565,10 @@ class LiveCall extends ChangeNotifier {
     _refresh();
   }
 
+  /// Muting ends the turn: what was already said is sent, not lost.
   void setMuted(bool m) {
     muted = m;
-    if (m) _dropUtterance();
+    if (m) vad.speaking && !held ? _finishUtterance() : _dropUtterance();
     _refresh();
   }
 }

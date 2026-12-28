@@ -4,6 +4,8 @@ A private web app (and API for a mobile/desktop app) for your own [Hermes Agent]
 installation. It runs next to Hermes on Linux or macOS, for one owner, with a password.
 
 - **Live call**: talk hands-free with any agent. One tap on Home, on the Live page, or next to an agent in the chat list.
+  Hang up whenever you like: the agent finishes its work and you get a notification. Push to talk for noisy places, a speaking style per agent
+  (brief, warm, storyteller or your own words), and a small face that moves with the voice (can be turned off).
 - **Chats**: every conversation of every agent. The conversation from your chat app (Telegram, Signal, Slack, ...) continues here, both ways.
 - **Agents are discovered**: each Hermes profile appears by itself. Names, order, voices and the main chat are set in Settings.
 - **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
@@ -39,14 +41,21 @@ Demo data only.
 
 ### Flutter app
 
-Linux build in a phone-sized window.
+The same pages, as an app for phones and computers (pictures from the Linux build).
 
 <table>
 <tr>
-<td align="center" valign="top"><img src="docs/screenshots/app-home.png" width="200" alt="Agents"><br>Agents</td>
+<td align="center" valign="top"><img src="docs/screenshots/app-home.png" width="200" alt="Home"><br>Home</td>
 <td align="center" valign="top"><img src="docs/screenshots/app-chat.png" width="200" alt="Chat"><br>Chat</td>
 <td align="center" valign="top"><img src="docs/screenshots/app-live.png" width="200" alt="Live call"><br>Live call</td>
 <td align="center" valign="top"><img src="docs/screenshots/app-settings.png" width="200" alt="Settings"><br>Settings</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td align="center" valign="top"><img src="docs/screenshots/app-desktop-home.png" width="420" alt="Home on a computer"><br>Home on a computer</td>
+<td align="center" valign="top"><img src="docs/screenshots/app-desktop-chat.png" width="420" alt="Chats on a computer"><br>Chats on a computer</td>
 </tr>
 </table>
 
@@ -81,10 +90,10 @@ A key and voice already set up in Hermes are used until you choose something her
 |---|---|
 | `server/` | Python (aiohttp). Reads Hermes' files, talks to its gateway |
 | `web/` | The web app: plain JavaScript modules, no build step |
-| `app/` | The Flutter app for phones and computers |
+| `app/` | The Flutter app for phones and computers, with the same pages as the web app |
 | `tools/` | `ask-owner`, the helper agents use for private requests |
 | `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
-| `docs/` | [Install](docs/INSTALL.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
 
 ## Limits
 
