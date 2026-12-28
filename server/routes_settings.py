@@ -13,7 +13,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import config, live, platforms, settings, style
+from . import config, hermes_voice, live, platforms, settings, style
 from .gateway_bridge import GatewayError
 from .manage import load_config
 
@@ -90,7 +90,7 @@ def view(store) -> dict:
                           "title": row.get("title") or row.get("display_name") or f"{platforms.label(r['platform'])} chat"})
         agents[p] = {"label": config.PROFILE_LABELS[p], "custom_label": a.get("label", ""), "hidden": bool(a.get("hidden")),
                      "fish_voice": a.get("fish_voice", ""), "piper_voice": a.get("piper_voice", ""), "chat": a.get("chat") or "auto",
-                     "chats": chats, "stt_model": stt_model(p)["model"], "speaking": style.read(load_config(p))}
+                     "everywhere": hermes_voice.active(p), "chats": chats, "stt_model": stt_model(p)["model"], "speaking": style.read(load_config(p))}
     key, source = settings.fish_key()
     installed = installed_piper_voices()
     main = stt_model(next(iter(config.PROFILES)))
@@ -111,7 +111,14 @@ def view(store) -> dict:
 async def _answer(request, changed=True):
     if changed:
         await request.app["broadcast"](request.app, {"type": "settings"})
-    return web.json_response(await asyncio.to_thread(view, request.app["store"]))
+    out = await asyncio.to_thread(view, request.app["store"])
+    out.setdefault("voice", {})["problem"] = request.app["voice_problem"]["text"]
+    return web.json_response(out)
+
+
+async def _follow(request, profiles, general=False):
+    if profiles:
+        request.app["voice_problem"]["text"] = await hermes_voice.apply(request.app["bridge"], profiles, general)
 
 
 async def get_settings(request):
@@ -121,7 +128,9 @@ async def get_settings(request):
 @_writable
 async def post_settings(request):
     body = await _body(request)
-    await asyncio.to_thread(settings.save, body)
+    old = settings.load()
+    new = await asyncio.to_thread(settings.save, body)
+    await _follow(request, *hermes_voice.touched(old, new))
     log.info("settings changed: %s", ", ".join(sorted(body)))
     return await _answer(request)
 
@@ -136,6 +145,7 @@ async def fish_key(request):
         redact.register_secret(key.strip())  # masked in anything shown or logged, should it ever turn up
     request.app["live_fish"].rest_until = 0.0
     log.info("Fish Audio key %s", "stored" if key else "removed")
+    await _follow(request, hermes_voice.followers())
     return await _answer(request)
 
 
@@ -244,6 +254,13 @@ async def piper_voice(request):
 
 
 @_writable
+async def voice_everywhere(request):
+    """For a voice chosen before the app could give it to Hermes: use it there now, without choosing it again."""
+    await _follow(request, config.PROFILES, True)
+    return await _answer(request)
+
+
+@_writable
 async def stt(request):
     """The speech-to-text model lives in Hermes' own config, so voice notes in chat apps use it too."""
     body = await _body(request)
@@ -278,6 +295,7 @@ async def speaking(request):
 
 def register(app: web.Application) -> None:
     app["voice_download"] = asyncio.Lock()
+    app["voice_problem"] = {"text": ""}
     r = app.router
     r.add_get("/api/settings", get_settings)
     r.add_post("/api/settings", post_settings)
@@ -285,5 +303,6 @@ def register(app: web.Application) -> None:
     r.add_post("/api/settings/fish-test", fish_test)
     r.add_get("/api/settings/fish-voices", fish_voices)
     r.add_post("/api/settings/piper-voice", piper_voice)
+    r.add_post("/api/settings/voice-everywhere", voice_everywhere)
     r.add_post("/api/settings/stt", stt)
     r.add_post("/api/settings/speaking", speaking)

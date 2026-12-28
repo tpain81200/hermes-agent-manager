@@ -19,7 +19,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, auth, documents, followup, live, owner_input, platforms, redact, routes_claude_live, routes_extra, routes_settings, settings, voice
+from . import agentline, auth, documents, followup, hermes_voice, live, owner_input, platforms, redact, routes_claude_live, routes_extra, routes_settings, settings, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -871,10 +871,14 @@ async def on_startup(app):
     config.look_for_tailscale()
     app["bridge"].start()
     app["poller"] = asyncio.create_task(_db_poller(app))
+    if config.ALLOW_WRITES:
+        app["new_voices"] = asyncio.create_task(hermes_voice.adopt_new_agents(app["bridge"]))
 
 
 async def on_cleanup(app):
     app["poller"].cancel()
+    if "new_voices" in app:
+        app["new_voices"].cancel()
     await app["bridge"].stop()
 
 

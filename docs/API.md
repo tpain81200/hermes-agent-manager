@@ -188,9 +188,9 @@ Rules: while `state.prompts` or a private request is open, do not send speech. T
 {
   "name": "Hermes", "timezone": "America/New_York", "platform": "auto", "public_hosts": [],
   "agents": {"default": {"label": "Hermes", "custom_label": "", "hidden": false, "fish_voice": "", "piper_voice": "", "chat": "auto",
-                         "chats": [{"key": "...", "platform": "telegram", "title": "..."}], "stt_model": "base"}},
+                         "everywhere": true, "chats": [{"key": "...", "platform": "telegram", "title": "..."}], "stt_model": "base"}},
   "voice": {"engine": "auto", "fish_model": "s2.1-pro-free", "fish_voice": "", "piper_voice": "",
-            "fish_key": {"set": true, "source": "app"}, "piper": {"installed": true, "voices": ["en_US-amy-medium"]}},
+            "problem": "", "fish_key": {"set": true, "source": "app"}, "piper": {"installed": true, "voices": ["en_US-amy-medium"]}},
   "stt": {"model": "base", "models": ["tiny", "base", "small", "medium", "large-v3", "turbo"]},
   "options": {"engines": ["auto", "fish", "piper"], "fish_models": ["..."], "piper_voices": [{"id", "label", "installed"}],
               "platforms": {"telegram": "Telegram"}}
@@ -204,12 +204,17 @@ Rules: while `state.prompts` or a private request is open, do not send speech. T
 | `POST /api/settings/fish-test {}` | `{"ok", "ms"?, "error"?}`: makes one very short clip with the stored key |
 | `GET /api/settings/fish-voices?q=&mine=1` | `{"voices": [{"id", "title", "languages", "mine"}]}` |
 | `POST /api/settings/piper-voice {"id"}` | download a local voice |
+| `POST /api/settings/voice-everywhere {}` | use the voices from Settings for Hermes' own voice notes now, without changing one |
 | `POST /api/settings/stt {"model", "profile"?}` | speech-to-text model, saved in Hermes' own config (all agents without `profile`) |
 | `POST /api/settings/speaking {"profile", "style", "custom"}` | how an agent talks in calls and voice notes. `options.styles` lists the styles; `custom` is your own text for the style `custom`. Hermes gets it as instructions for that one spoken turn. It is not saved in the conversation |
 | `POST /api/password {"current", "new"}` | change the password. Ends every other sign-in |
 
 `engine`: `auto` uses Fish Audio when there is a key and the local voice when it fails; `fish` is the same but shown as a choice;
 `piper` never leaves the machine.
+
+Changing `voice`, or an agent's `fish_voice` or `piper_voice`, also changes the voice notes in chat apps. An agent's own voice goes
+before the default in `voice`. `everywhere` says whether Hermes follows Settings for that agent; `voice.problem` says in words why it
+could not (the choice itself is saved).
 
 ## 8. Private requests
 

@@ -123,6 +123,19 @@ const piperSelect = (s, value, first, set, save) => {
   return [box, note];
 };
 
+/** Says where the voices are heard, and offers to give Hermes a voice chosen before the app could do that. */
+function everywhereRow(s, set) {
+  const left = Object.values(s.agents).filter(a => !a.everywhere && !a.hidden).map(a => a.label), note = message();
+  if (s.voice.problem) note.say(s.voice.problem, 'err');
+  const now = button('Use it everywhere now', async () => {
+    try { set(await api('/api/settings/voice-everywhere', { body: {} })); } catch (e) { note.say(e.message, 'err'); }
+  });
+  return row('Where it is used', left.length
+    ? `Live calls now. Voice notes in chat apps (Signal, Slack, Telegram and others) still use Hermes’ own voice for ${left.join(', ')}. That changes as soon as you choose a voice here.`
+    : 'Live calls and voice notes in every chat app (Signal, Slack, Telegram and others). This is the default voice; under Agents below, each agent can have its own.',
+  left.length ? now : null, note);
+}
+
 function voicePart(s, save, set) {
   const v = s.voice, main = state.boot?.agents?.[0]?.id || 'default';
   const key = el('input', { class: 'input', type: 'password', 'aria-label': 'Fish Audio API key', placeholder: v.fish_key.set ? '•••••••• stored' : 'Paste the key', autocomplete: 'off', spellcheck: 'false' });
@@ -149,7 +162,8 @@ function voicePart(s, save, set) {
     try { set(await api('/api/settings/fish-key', { body: { key: '' } })); toast('Removed', 'ok'); } catch (e) { toast(e.message, 'err'); }
   }) : null;
   const saveVoice = (patch) => save({ voice: patch });
-  return el('div', { id: 'voice' }, section('Voice', 'used for Live calls'),
+  return el('div', { id: 'voice' }, section('Voice', 'for every agent, everywhere'),
+    everywhereRow(s, set),
     row('Speak with', 'Automatic uses Fish Audio when there is a key, and the local voice when Fish is slow or fails. Local only never sends words to the internet.',
       select('Voice engine', [['auto', 'Automatic'], ['fish', 'Fish Audio, local as backup'], ['piper', 'Local voice only (Piper)']], v.engine, x => saveVoice({ engine: x }))),
     row('Fish Audio key', from, key, store, v.fish_key.set ? button('Test', test) : null, remove, keyNote),
@@ -183,12 +197,12 @@ function agentsPart(s, save, set) {
     const a = s.agents[id], patch = (p) => save({ agents: { [id]: p } }), note = message();
     const open = storage.get(`settings.agent.${id}`, false);
     const d = el('details', { class: 'card set-agent', open: open || null },
-      el('summary', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } }, avatarFor(id, a.label, 'sm'), el('b', { text: a.label }), el('span', { class: 'faint mono', style: { fontSize: '11.5px' }, text: id }), a.hidden ? el('span', { class: 'tag', text: 'hidden' }) : null, el('span', { class: 'faint', style: { marginLeft: 'auto', fontSize: '12px' }, text: 'Change' })),
+      el('summary', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } }, avatarFor(id, a.label, 'sm'), el('b', { text: a.label }), el('span', { class: 'faint mono', style: { fontSize: '11.5px' }, text: id }), a.fish_voice || a.piper_voice ? el('span', { class: 'tag', text: 'own voice' }) : null, a.hidden ? el('span', { class: 'tag', text: 'hidden' }) : null, el('span', { class: 'faint', style: { marginLeft: 'auto', fontSize: '12px' }, text: 'Change' })),
       row('Name', null, ...textField(`Name of ${id}`, a.custom_label, a.label, v => patch({ label: v }))),
       row('Show this agent', 'Hidden agents keep running; they only disappear from Home, Live and Chats.', seg([[false, 'Show'], [true, 'Hide']], a.hidden, v => patch({ hidden: v }))),
       a.chats.length > 1 ? row('Main conversation', 'Where Talk and the first message go.', select('Main conversation', [['auto', 'Automatic (newest)'], ...a.chats.map(c => [c.key, `${s.options.platforms[c.platform] || c.platform}: ${c.title}`])], a.chat, v => patch({ chat: v }))) : null,
-      row('Own Fish Audio voice', a.fish_voice ? `Chosen: ${a.fish_voice}` : 'Same as the general voice.', ...fishPicker(s, a.fish_voice, v => patch({ fish_voice: v }), 'Same as the general voice')),
-      row('Own local voice', null, ...piperSelect(s, a.piper_voice, 'Same as the general voice', set, v => patch({ piper_voice: v }))),
+      row('Own Fish Audio voice', `${a.fish_voice ? `Chosen: ${a.fish_voice}.` : 'Now the default voice.'} Used for this agent everywhere: Live calls and voice notes in chat apps.`, ...fishPicker(s, a.fish_voice, v => patch({ fish_voice: v }), 'Default voice')),
+      row('Own local voice', 'Used when Fish Audio is off or fails.', ...piperSelect(s, a.piper_voice, 'Default voice', set, v => patch({ piper_voice: v }))),
       row('Speaking style', 'How it talks in Live calls and voice notes. Typed messages and the saved chat are not touched.', ...stylePicker(s, id, a.speaking, set)),
       row('Hear it', null, button('Play a sample', () => hear(id, note)), note),
       ids.length > 1 ? row('Position', 'The first agent is your main one.', button('Up', () => move(id, -1)), button('Down', () => move(id, 1))) : null);

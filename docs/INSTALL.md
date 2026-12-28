@@ -48,8 +48,12 @@ Your own app icon: put `icon.svg`, `icon-192.png` and `icon-512.png` in `icons/`
 
 ## Voices
 
-- **Fish Audio**: make a key at fish.audio and paste it in Settings. What agents say in a call is then sent to Fish Audio.
+- **Fish Audio**: make a key at fish.audio and paste it in Settings. What agents say aloud is then sent to Fish Audio.
 - **Local (Piper)**: part of Hermes as an extra: `hermes pm install --extra piper`. Pick a voice in Settings and it is downloaded once.
+- **Everywhere**: a voice you choose in Settings, for all agents or for one, is also used for voice notes in Signal, Slack, Telegram and
+  so on. For that the app adds a text-to-speech provider named `ham` to the agent's Hermes config (`tts.providers.ham`) and selects it.
+  Nothing is touched until you change a voice, the config is copied to `backups/` first, and your other providers stay. Hermes needs no
+  restart. `./ham voice` shows what each agent uses; `./ham voice restore` goes back to what Hermes had before.
 - **Speech to text** always runs on your computer through Hermes, unless you set another provider in Hermes yourself.
 
 ## When something is wrong
@@ -65,4 +69,4 @@ Your own app icon: put `icon.svg`, `icon-192.png` and `icon-512.png` in `icons/`
 ## Remove
 
 `./ham tailscale off`, `./ham uninstall`, then delete the folder. Hermes is not changed, except for things you edited through the app
-(skills, memory, jobs, the speech-to-text model). Copies of edited skills and memory are in `backups/`.
+(skills, memory, jobs, the speech-to-text model); `uninstall` gives it back the voice it had. Copies of edited skills and memory are in `backups/`.

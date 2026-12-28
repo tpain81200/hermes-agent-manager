@@ -385,13 +385,36 @@ class _SettingsViewState extends State<SettingsView> {
     ];
   }
 
+  /// Says where the voices are heard, and offers to give Hermes a voice chosen before the app could do that.
+  Widget _everywhere(Json s) {
+    final problem = asText(asMap(s['voice'])['problem']);
+    final left = [
+      for (final a in asMap(s['agents']).values.map(asMap))
+        if (a['everywhere'] == false && a['hidden'] != true) asText(a['label']),
+    ];
+    return SetRow(
+      'Where it is used',
+      say: problem.isEmpty ? null : (text: problem, kind: 'err'),
+      text: left.isEmpty
+          ? 'Live calls and voice notes in every chat app (Signal, Slack, Telegram and others). This is the default '
+                'voice; under Agents below, each agent can have its own.'
+          : 'Live calls now. Voice notes in chat apps (Signal, Slack, Telegram and others) still use Hermes’ own voice '
+                'for ${left.join(', ')}. That changes as soon as you choose a voice here.',
+      children: [
+        if (left.isNotEmpty)
+          Btn('Use it everywhere now', sm: true, onTap: () => _post('/api/settings/voice-everywhere', const {})),
+      ],
+    );
+  }
+
   List<Widget> _voice(AppState app, Json s) {
     final v = asMap(s['voice']), key = asMap(v['fish_key']), piper = asMap(v['piper']), stt = asMap(s['stt']);
     final fish = asText(v['fish_voice']), set = key['set'] == true, hermes = key['source'] == 'hermes';
     final provider = asText(stt['provider']);
     Future<bool> save(Json patch) => _save({'voice': patch});
     return [
-      const SectionTitle('Voice', note: '· used for Live calls'),
+      const SectionTitle('Voice', note: '· for every agent, everywhere'),
+      _everywhere(s),
       SetRow(
         'Speak with',
         text: 'Automatic uses Fish Audio when there is a key, and the local voice when Fish is slow or fails. Local only never sends words to the internet.',
@@ -539,7 +562,10 @@ class _SettingsViewState extends State<SettingsView> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Tap(
-                  onTap: () => setState(() => _app.prefs.set('settings.agent.$id', !open)),
+                  onTap: () {
+                    _app.prefs.set('settings.agent.$id', !open);
+                    setState(() {});
+                  },
                   builder: (context, _) => Row(
                     children: [
                       AgentAvatar(id, label: asText(a['label']), sm: true),
@@ -553,6 +579,10 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                       const SizedBox(width: 10),
                       Faint(id, size: 11.5, fixed: true),
+                      if (fish.isNotEmpty || asText(a['piper_voice']).isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        const Tag('own voice'),
+                      ],
                       if (hidden) ...[const SizedBox(width: 10), const Tag('hidden')],
                       const Spacer(),
                       const Faint('Change'),
@@ -598,24 +628,27 @@ class _SettingsViewState extends State<SettingsView> {
                     ),
                   SetRow(
                     'Own Fish Audio voice',
-                    text: fish.isEmpty ? 'Same as the general voice.' : 'Chosen: $fish',
+                    text:
+                        '${fish.isEmpty ? 'Now the default voice.' : 'Chosen: $fish.'} '
+                        'Used for this agent everywhere: Live calls and voice notes in chat apps.',
                     children: [
                       _FishPicker(
                         value: fish,
                         ready: asMap(asMap(s['voice'])['fish_key'])['set'] == true,
-                        none: 'Same as the general voice',
+                        none: 'Default voice',
                         onPick: (v) => patch({'fish_voice': v}),
                       ),
                     ],
                   ),
                   SetRow(
                     'Own local voice',
+                    text: 'Used when Fish Audio is off or fails.',
                     say: _says['piper.$id'],
                     children: [
                       _piperSelect(
                         'piper.$id',
                         asText(a['piper_voice']),
-                        'Same as the general voice',
+                        'Default voice',
                         (v) => patch({'piper_voice': v}),
                       ),
                     ],

@@ -30,7 +30,7 @@ import aiohttp
 import yaml
 from aiohttp import web
 
-from . import config, redact, settings
+from . import config, redact, settings, tts_provider
 from .gateway_bridge import GatewayError
 from .hermes_store import remember_app_chat
 
@@ -169,17 +169,8 @@ def find_piper_python() -> str | None:
     if override:
         return override
     if time.monotonic() - _piper_python["at"] > (300 if _piper_python["value"] else 20):
-        _piper_python.update(at=time.monotonic(), value=_search_piper_python())
+        _piper_python.update(at=time.monotonic(), value=tts_provider.find_piper_python(config.HERMES_HOME))
     return _piper_python["value"]
-
-
-def _search_piper_python() -> str | None:
-    found = []
-    for py in config.HERMES_HOME.glob("installs/*/environments/*/venv/bin/python"):
-        site = py.parent.parent / "lib"
-        if any(site.glob("python*/site-packages/piper*/__init__.py")):
-            found.append((site.stat().st_mtime, str(py)))
-    return max(found)[1] if found else None
 
 
 class Piper:

@@ -160,6 +160,33 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('settings: a voice counts everywhere, and an agent can have its own', (t) async {
+    await launch(t);
+    server.fishKey = 'good-key';
+    app.router.go('settings');
+    final now = find.text('Use it everywhere now');
+    await settle(t, () => now.evaluate().isNotEmpty, 'settings');
+    await t.ensureVisible(now);
+    await t.tap(now);
+    await settle(t, () => now.evaluate().isEmpty, 'the answer');
+    expect(server.everywhere, isTrue);
+    expect(find.textContaining('voice notes in every chat app'), findsOneWidget);
+    await settle(t, () => find.text('Saved').evaluate().isEmpty, 'the message to go'); // it covers what is at the top
+    await t.ensureVisible(find.text('Change').first);
+    await t.tap(find.text('Change').first);
+    await settle(t, () => find.text('Own Fish Audio voice').evaluate().isNotEmpty, 'the agent');
+    final search = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Search voices or paste an id').last;
+    await t.ensureVisible(search);
+    await t.tap(search);
+    await settle(t, () => find.text('Calm narrator').evaluate().isNotEmpty, 'the voices');
+    await t.ensureVisible(find.text('Calm narrator'));
+    await t.tap(find.text('Calm narrator'));
+    await settle(t, () => find.text('own voice').evaluate().isNotEmpty, 'the choice');
+    expect(server.ownVoice.values, ['0' * 32]);
+    expect(server.fishVoice, isEmpty);
+    await finish(t);
+  });
+
   testWidgets('every page opens on a phone and on a desktop', (t) async {
     for (final size in const [Size(390, 844), Size(1280, 800)]) {
       await launch(t, size: size);

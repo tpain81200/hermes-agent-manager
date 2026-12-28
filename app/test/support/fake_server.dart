@@ -225,6 +225,15 @@ class FakeServer {
         case '/api/settings':
           final v = body['voice'];
           if (v is Map && v['fish_voice'] is String) fishVoice = v['fish_voice'] as String;
+          final own = body['agents'];
+          if (own is Map) {
+            for (final e in own.entries) {
+              ownVoice[e.key as String] = '${(e.value as Map)['fish_voice'] ?? ''}';
+            }
+          }
+          return json(_settings());
+        case '/api/settings/voice-everywhere':
+          everywhere = true;
           return json(_settings());
       }
       return json({'ok': true});
@@ -334,10 +343,13 @@ class FakeServer {
     return json({'error': 'not found'}, 404);
   }
 
+  bool everywhere = false;
+  final ownVoice = <String, String>{};
+
   J _settings() => {
     'name': 'Demo',
     'agents': {
-      for (final a in _agents.entries) a.key: {'label': a.value, 'fish_voice': ''},
+      for (final a in _agents.entries) a.key: {'label': a.value, 'fish_voice': ownVoice[a.key] ?? '', 'everywhere': everywhere},
     },
     'voice': {
       'engine': 'auto',

@@ -16,4 +16,4 @@ private network or behind HTTPS, and pick a long password.
   (tmpfs); macOS has no such place, so there it is in your private temporary folder until it is read or expires.
 - All agents run as the same user. The checks between them stop mistakes, not a hostile program running as you.
 
-What leaves the computer: text spoken in calls goes to Fish Audio when that voice is used; whatever Hermes itself sends to its models and chat apps.
+What leaves the computer: text spoken in calls and voice notes goes to Fish Audio when that voice is used; whatever Hermes itself sends to its models and chat apps.

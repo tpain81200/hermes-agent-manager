@@ -76,7 +76,7 @@ It prints a link. Open it, choose your password, and you land in **Settings**. M
 | In Settings | |
 |---|---|
 | Fish Audio key | Paste it, press *Save and test*. Kept on the server in a private file and never shown again |
-| Voice | Search Fish Audio's voices, or download a free local one. Each agent can have its own |
+| Voice | Search Fish Audio's voices, or download a free local one. It counts everywhere: Live calls and the voice notes agents send in Signal, Slack, Telegram and so on. Each agent can have its own; the others use the default |
 | Speak with | Automatic (Fish Audio, with the local voice as backup) or local only |
 | Speech to text | The Whisper model Hermes uses, from `tiny` to `large-v3` |
 | Assistant, agents | Names, order, hidden agents, main chat app |

@@ -283,8 +283,10 @@ async def main():
             ok(await until("[...document.querySelectorAll('#voice .set-voices button')].some(b => /Calm voice/.test(b.textContent))"), "voices can be searched")
             await js("[...document.querySelectorAll('#voice .set-voices button')].find(b => /Calm voice/.test(b.textContent)).click()")
             ok(await until("/c{32}/.test(document.getElementById('voice').textContent)"), "and chosen")
+            ok(await until(lambda: sum(m == "/api/config" and p["config"].get("tts", {}).get("provider") == "ham" for m, p in bridge.calls) == 2), "Hermes gets the voice too, for both agents")
+            ok(await until("/Where it is used/.test(document.getElementById('voice').textContent) && /chat app/.test(document.getElementById('voice').textContent)"), "and the page says that it counts everywhere")
             await js("(() => { const s = document.querySelector('[aria-label=\"Speech to text model\"]'); s.value = 'small'; s.dispatchEvent(new Event('change')); })()")
-            ok(await until(lambda: sum(m == "/api/config" and p["config"]["stt"]["local"]["model"] == "small" for m, p in bridge.calls) == 2), "the speech-to-text model is saved in Hermes for both agents")
+            ok(await until(lambda: sum(m == "/api/config" and p["config"].get("stt", {}).get("local", {}).get("model") == "small" for m, p in bridge.calls) == 2), "the speech-to-text model is saved in Hermes for both agents")
             await asyncio.sleep(0.4)
             await shot("settings")
 
