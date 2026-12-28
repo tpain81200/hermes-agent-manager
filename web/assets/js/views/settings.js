@@ -4,6 +4,7 @@ import { confirmDialog } from '../ui.js';
 import { state, setTheme, renderTop, refreshBoot } from '../app.js';
 import { autoplayEnabled, setAutoplayEnabled } from '../voice.js';
 import { livePrefs } from '../live_call.js';
+import { noticeState, setNoticesWanted } from '../notices.js';
 
 export const hasList = false;
 export const hasDetail = () => true;
@@ -165,6 +166,16 @@ function voicePart(s, save, set) {
 }
 
 // ---------------------------------------------------------------------------------------------- agents
+function stylePicker(s, profile, cur, set) {
+  const send = async (style, custom) => {
+    try { set(await api('/api/settings/speaking', { body: { profile, style, custom } })); toast('Saved', 'ok'); }
+    catch (e) { toast(e.message, 'err'); }
+  };
+  const own = el('textarea', { class: 'input set-style', rows: '3', maxlength: '600', 'aria-label': 'Your own speaking style', placeholder: 'For example: Speak calmly, use simple words, and call me captain.' });
+  own.value = cur.custom;
+  const box = el('div', { class: 'set-own', hidden: cur.style !== 'custom' }, own, button('Save', () => send('custom', own.value)));
+  return [select('Speaking style', s.options.styles.map(x => [x.id, x.label]), cur.style, (v) => { box.hidden = v !== 'custom'; if (v === 'custom') own.focus(); else send(v); }), box];
+}
 function agentsPart(s, save, set) {
   const ids = Object.keys(s.agents);
   const move = (id, by) => { const o = [...ids], i = o.indexOf(id); o.splice(i, 1); o.splice(i + by, 0, id); return save({ order: o }).then(refreshBoot); };
@@ -178,6 +189,7 @@ function agentsPart(s, save, set) {
       a.chats.length > 1 ? row('Main conversation', 'Where Talk and the first message go.', select('Main conversation', [['auto', 'Automatic (newest)'], ...a.chats.map(c => [c.key, `${s.options.platforms[c.platform] || c.platform}: ${c.title}`])], a.chat, v => patch({ chat: v }))) : null,
       row('Own Fish Audio voice', a.fish_voice ? `Chosen: ${a.fish_voice}` : 'Same as the general voice.', ...fishPicker(s, a.fish_voice, v => patch({ fish_voice: v }), 'Same as the general voice')),
       row('Own local voice', null, ...piperSelect(s, a.piper_voice, 'Same as the general voice', set, v => patch({ piper_voice: v }))),
+      row('Speaking style', 'How it talks in Live calls and voice notes. Typed messages and the saved chat are not touched.', ...stylePicker(s, id, a.speaking, set)),
       row('Hear it', null, button('Play a sample', () => hear(id, note)), note),
       ids.length > 1 ? row('Position', 'The first agent is your main one.', button('Up', () => move(id, -1)), button('Down', () => move(id, 1))) : null);
     d.addEventListener('toggle', () => storage.set(`settings.agent.${id}`, d.open));
@@ -216,12 +228,23 @@ function accountPart() {
     row('Change the password', 'At least 10 characters.', cur, one, two, change, note), row('This browser', null, out), list);
 }
 
+function noticeRow() {
+  const TEXT = { ask: 'The browser will ask for permission.', blocked: 'Blocked in this browser. Allow notifications for this address in its settings.', none: 'This browser cannot show notifications here (it needs https://). You still see it in the app.' };
+  const note = message(), tell = (st) => note.say(TEXT[st] || '', st === 'blocked' ? 'err' : '');
+  tell(noticeState());
+  return row('Tell me when it is done', 'After you hang up, the agent finishes its work and you get a notification.',
+    seg([[true, 'On'], [false, 'Off']], noticeState() !== 'off', async (v) => tell(await setNoticesWanted(v))), note);
+}
+
 function browserPart() {
   const theme = document.documentElement.dataset.theme;
   return el('div', null, section('This browser'),
     row('Theme', null, seg([['dark', 'Dark'], ['light', 'Light']], theme, (v) => { setTheme(v); renderTop(); })),
     row('Live call: pause that ends your turn', 'Choose Long if it cuts you off while you think, Short if it feels slow to answer.', seg([['short', 'Short'], ['normal', 'Normal'], ['long', 'Long']], livePrefs.pause, (v) => { livePrefs.pause = v; })),
     row('Live call: interrupt by talking', 'Turn off if the agent keeps interrupting itself (it hears its own voice). Tapping the circle always interrupts.', seg([[true, 'On'], [false, 'Off']], livePrefs.talkOver, (v) => { livePrefs.talkOver = v; })),
+    row('Live call: push to talk', 'For noisy places: it only hears you while you hold the button (or the space bar). You can also switch during a call.', seg([[false, 'Hands-free'], [true, 'Push to talk']], livePrefs.ptt, (v) => { livePrefs.ptt = v; })),
+    row('Live call: face', 'A small face on the circle that moves with the voice.', seg([[true, 'On'], [false, 'Off']], livePrefs.face, (v) => { livePrefs.face = v; })),
+    noticeRow(),
     row('Play voice replies', 'When an agent answers your voice note in the conversation on screen, play its reply once.', seg([[true, 'On'], [false, 'Off']], autoplayEnabled(), (v) => setAutoplayEnabled(v))),
     state.boot?.features?.claude_code ? row('Claude Code: show Hermes-internal processes', 'Processes that Hermes starts for its own work.', seg([[true, 'Show'], [false, 'Hide']], storage.get('claude.internal', false), (v) => storage.set('claude.internal', v))) : null,
     state.boot?.features?.claude_code ? row('Claude Code: show system entries', 'Injected context, reminders and notices in transcripts.', seg([[true, 'Show'], [false, 'Hide']], storage.get('claude.showMeta', false), (v) => storage.set('claude.showMeta', v))) : null);
@@ -235,7 +258,7 @@ function connectionPart() {
   add('Gateway', br.gateway_url);
   add('Changes', state.boot?.allow_writes ? 'allowed' : 'switched off on this server');
   add('Version', state.boot?.version);
-  const keys = [['Ctrl/⌘ K', 'Command palette (also “Talk live with…”)'], ['Alt 1 – 9', 'Home, Live, Chats and the other pages'], ['Mic button', 'Hold to talk, or tap to start and tap again to send'], ['/', 'Search the list'], ['j / k', 'Next / previous item'], ['Enter', 'Send (Shift+Enter for a new line)'], ['Esc', 'Stop the running turn · close dialogs'], ['M', 'Mute, during a Live call']];
+  const keys = [['Ctrl/⌘ K', 'Command palette (also “Talk live with…”)'], ['Alt 1 – 9', 'Home, Live, Chats and the other pages'], ['Mic button', 'Hold to talk, or tap to start and tap again to send'], ['/', 'Search the list'], ['j / k', 'Next / previous item'], ['Enter', 'Send (Shift+Enter for a new line)'], ['Esc', 'Stop the running turn · close dialogs'], ['M', 'Mute, during a Live call'], ['Space', 'Hold to talk, in a Live call with push to talk']];
   const kt = el('div', { class: 'kv', style: { gridTemplateColumns: '140px 1fr' } });
   for (const [k, d] of keys) kt.append(el('div', null, el('span', { class: 'kbd', text: k })), el('div', { class: 'v', style: { fontFamily: 'var(--font)', fontSize: '13px' }, text: d }));
   return el('div', null, section('Connection'), el('div', { class: 'card' }, kv), section('Keyboard'), el('div', { class: 'card' }, kt));

@@ -69,6 +69,19 @@ def spoken_text(text: str) -> str:
     return text
 
 
+def plain(md: str) -> str:
+    """Markdown to one plain line, for list previews and notifications."""
+    t = re.sub(r"```.*?(```|$)", " ", str(md or ""), flags=re.S)
+    t = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", t)
+    t = re.sub(r"^\s*(?:#{1,6}\s+|>\s?|[-*+•]\s+|\|?[\s:|-]*-{3,}[\s:|-]*$)", "", t, flags=re.M)
+    t = re.sub(r"`([^`]*)`", r"\1", t)
+    t = re.sub(r"\*\*|__|~~", "", t)
+    t = re.sub(r"(^|[\s(])[*_](?=\S)", r"\1", t)
+    t = re.sub(r"(\S)[*_](?=[\s).,;:!?]|$)", r"\1", t)
+    return " ".join(t.split())
+
+
 # --------------------------------------------------------------------------------------------- voices
 
 _voices: dict[str, tuple[float, dict]] = {}

@@ -39,6 +39,7 @@ FAKE_MIC = """
 (() => {
   const b64 = '%s';
   window.__violations = []; document.addEventListener('securitypolicyviolation', e => window.__violations.push(e.violatedDirective + ' ' + e.blockedURI));
+  if (!navigator.mediaDevices) return; // about:blank
   navigator.mediaDevices.getUserMedia = async (c) => {
     window.__micConstraints = c.audio;
     const ctx = new AudioContext(), dest = ctx.createMediaStreamDestination();

@@ -19,7 +19,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, auth, documents, live, owner_input, platforms, redact, routes_claude_live, routes_extra, routes_settings, settings, voice
+from . import agentline, auth, documents, followup, live, owner_input, platforms, redact, routes_claude_live, routes_extra, routes_settings, settings, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -191,14 +191,16 @@ async def api_hermes_sessions(request):
 
     rows, pinned = await asyncio.to_thread(collect)
     bridge: GatewayBridge = request.app["bridge"]
-    live = {(w.profile, w.requested_id): w.running for w in bridge.watches.values()}
-    live.update(await _live_running(request.app, profiles))
+    running = {(w.profile, w.requested_id): w.running for w in bridge.watches.values()}
+    running.update(await _live_running(request.app, profiles))
     jobs = await asyncio.to_thread(cron.jobs_from_files) if any(r.get("source") == "cron" for r in rows) else []
     for r in rows:
         r["chat_pinned"] = pinned.get(r["profile"]) == r["id"]
-        r["turn_running"] = bool(live.get((r["profile"], r["id"]), False))
+        r["turn_running"] = bool(running.get((r["profile"], r["id"]), False))
         # Scheduled / one-shot runs are not conversations: the Chats list hides them by default.
         r["machine"] = r.get("source") in cron.MACHINE_SOURCES
+        if isinstance(r.get("preview"), str):
+            r["preview"] = live.plain(r["preview"])
         if r.get("source") == "cron":
             j = cron.job_for_session(r["profile"], r.get("title"), jobs)
             r["cron_job"] = {"id": j.get("id"), "name": j.get("name"), "profile": j.get("profile")} if j else None
@@ -213,7 +215,7 @@ def _last_message(store: HermesStore, profile: str, sid: str) -> dict | None:
         return None
     for r in reversed(rows):
         if r.get("role") in ("user", "assistant") and r.get("kind") not in ("notice",) and (r.get("text") or "").strip():
-            return {"role": r["role"], "text": " ".join(str(r["text"]).split())[:160], "ts": r.get("ts")}
+            return {"role": r["role"], "text": live.plain(r["text"])[:160], "ts": r.get("ts")}
         if r.get("role") in ("user", "assistant") and r.get("media"):
             return {"role": r["role"], "text": "(attachment)", "ts": r.get("ts")}
     return None
@@ -841,6 +843,11 @@ async def index(request):
     return resp
 
 
+async def service_worker(request):
+    """At the top level, so it may show notifications for the whole app."""
+    return web.FileResponse(config.WEB_DIR / "sw.js", headers={"Cache-Control": "no-cache", "Content-Type": "text/javascript"})
+
+
 async def healthz(request):
     return web.json_response({"ok": True, "app": config.APP_ID, "version": config.VERSION, "api": config.API_VERSION})
 
@@ -876,6 +883,7 @@ def make_app(port: int | None = None) -> web.Application:
     r = app.router
     r.add_get("/", index)
     r.add_get("/healthz", healthz)
+    r.add_get("/sw.js", service_worker)
     r.add_get("/ws", browser_ws)
     r.add_get("/api/bootstrap", api_bootstrap)
     r.add_get("/api/status", api_status)
@@ -916,6 +924,7 @@ def make_app(port: int | None = None) -> web.Application:
     owner_input.register(app, _broadcast)
     routes_settings.register(app)
     live.register(app)
+    followup.register(app)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     return app

@@ -209,11 +209,12 @@ export function copyButton(getText, cls = 'icon-btn sm', label = 'Copy') {
   });
   return b;
 }
-export function toast(msg, kind = '') {
+export function toast(msg, kind = '', onTap = null) {
   const root = document.getElementById('toasts');
-  const t = el('div', { class: `toast ${kind}` }, icon(kind === 'err' ? 'alert' : kind === 'ok' ? 'check' : 'info'), el('div', { text: msg }));
+  const t = el(onTap ? 'button' : 'div', { class: `toast ${kind}`, type: onTap ? 'button' : null }, icon(kind === 'err' ? 'alert' : kind === 'ok' ? 'check' : 'info'), el('div', { text: msg }));
+  if (onTap) t.addEventListener('click', () => { t.remove(); onTap(); });
   root.append(t);
-  setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 320); }, kind === 'err' ? 6000 : 3200);
+  setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 320); }, onTap ? 12000 : kind === 'err' ? 6000 : 3200);
 }
 export function fuzzy(q, text) {
   q = q.toLowerCase(); text = (text || '').toLowerCase();

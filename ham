@@ -25,7 +25,7 @@ find_python() { # newest usable Python: the one Hermes brings along, else one on
 }
 
 venv() { # also repairs it when an update removed the Python it was made with
-  .venv/bin/python -c 'import aiohttp, psutil, yaml' 2>/dev/null && return 0
+  .venv/bin/python -c 'import aiohttp, cryptography, psutil, yaml' 2>/dev/null && return 0
   local py; py="$(find_python)" || die "Python 3.12 or newer (with venv) is needed. Debian/Ubuntu: sudo apt install python3 python3-venv"
   echo "Preparing the Python environment..." >&2
   "$py" -m venv --clear .venv

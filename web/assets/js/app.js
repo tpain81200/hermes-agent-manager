@@ -13,6 +13,7 @@ import * as agentline from './views/agentline.js';
 import { installDropzone } from './dropzone.js';
 import * as ownerInput from './owner_input.js';
 import { talkTo } from './talk.js';
+import { initNotices } from './notices.js';
 
 export const state = {
   boot: null,
@@ -295,6 +296,7 @@ async function boot() {
   }
   await refreshPrefs();
   appEl.removeAttribute('aria-busy');
+  initNotices();
   live.connect();
   ownerInput.init(on);
   ownerInput.onChange(renderTop);

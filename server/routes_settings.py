@@ -13,7 +13,7 @@ from pathlib import Path
 import aiohttp
 from aiohttp import web
 
-from . import config, live, platforms, settings
+from . import config, live, platforms, settings, style
 from .gateway_bridge import GatewayError
 from .manage import load_config
 
@@ -90,7 +90,7 @@ def view(store) -> dict:
                           "title": row.get("title") or row.get("display_name") or f"{platforms.label(r['platform'])} chat"})
         agents[p] = {"label": config.PROFILE_LABELS[p], "custom_label": a.get("label", ""), "hidden": bool(a.get("hidden")),
                      "fish_voice": a.get("fish_voice", ""), "piper_voice": a.get("piper_voice", ""), "chat": a.get("chat") or "auto",
-                     "chats": chats, "stt_model": stt_model(p)["model"]}
+                     "chats": chats, "stt_model": stt_model(p)["model"], "speaking": style.read(load_config(p))}
     key, source = settings.fish_key()
     installed = installed_piper_voices()
     main = stt_model(next(iter(config.PROFILES)))
@@ -103,7 +103,8 @@ def view(store) -> dict:
         "options": {"engines": list(settings.ENGINES), "fish_models": list(settings.FISH_MODELS),
                     "piper_voices": [{"id": i, "label": PIPER_CATALOG.get(i, i), "installed": i in installed}
                                      for i in dict.fromkeys([*installed, *PIPER_CATALOG])],
-                    "platforms": dict(sorted(apps.items()))},
+                    "platforms": dict(sorted(apps.items())),
+                    "styles": [{"id": k, "label": v[0]} for k, v in style.STYLES.items()] + [{"id": "custom", "label": "Custom"}]},
     }
 
 
@@ -258,6 +259,23 @@ async def stt(request):
     return await _answer(request)
 
 
+@_writable
+async def speaking(request):
+    """How one agent talks aloud. Kept in Hermes' own config, where it only touches spoken turns (server/style.py)."""
+    body = await _body(request)
+    profile = body.get("profile")
+    if profile not in config.PROFILES:
+        return jerr("unknown profile")
+    try:
+        text = style.text_for(body.get("style"), body.get("custom"))
+    except ValueError as exc:
+        return jerr(str(exc))
+    await request.app["bridge"].rest("PUT", "/api/config", profile=profile, timeout=30,
+                                     body={"config": {"voice": {"instructions": text}}, "profile": profile})
+    log.info("speaking style of %s: %s", profile, body.get("style"))
+    return await _answer(request)
+
+
 def register(app: web.Application) -> None:
     app["voice_download"] = asyncio.Lock()
     r = app.router
@@ -268,3 +286,4 @@ def register(app: web.Application) -> None:
     r.add_get("/api/settings/fish-voices", fish_voices)
     r.add_post("/api/settings/piper-voice", piper_voice)
     r.add_post("/api/settings/stt", stt)
+    r.add_post("/api/settings/speaking", speaking)

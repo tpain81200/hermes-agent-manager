@@ -1,7 +1,7 @@
 // "Talk": start a Live call with an agent from anywhere, in one tap. The call itself is live_call.js.
 import { el, icon, toast, api } from './util.js';
 import { state, go, refreshBoot } from './app.js';
-import { liveCallSupported, liveCallActive, newAudioContext } from './live_call.js';
+import { liveCallSupported, liveCallActive, newAudioContext, livePrefs, face } from './live_call.js';
 import { readyView, viewProblem } from './views/chats.js';
 
 export const NEEDS_HTTPS = 'Live calls need the https:// address (or this computer itself) and a browser that can use the microphone.';
@@ -25,7 +25,7 @@ export async function talkTo(profile) {
   const cancel = el('button', { class: 'lc-btn lc-end', type: 'button' }, icon('phoneOff'), el('span', { text: 'Cancel' }));
   const cover = el('div', { class: 'live-call', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Calling ${label}`, 'data-state': 'thinking' },
     el('div', { class: 'lc-head' }, el('strong', { text: label })),
-    el('div', { class: 'lc-mid' }, el('div', { class: 'lc-orb' }, el('i'), el('b')), el('div', { class: 'lc-state', role: 'status', text: 'Connecting…' }), el('div', { class: 'lc-detail' })),
+    el('div', { class: 'lc-mid' }, el('div', { class: 'lc-orb' }, el('i'), el('b'), livePrefs.face ? face() : null), el('div', { class: 'lc-state', role: 'status', text: 'Connecting…' }), el('div', { class: 'lc-detail' })),
     el('div', { class: 'lc-foot' }, cancel));
   cancel.addEventListener('click', () => { cancelled = true; });
   document.body.append(cover); starting = cover;

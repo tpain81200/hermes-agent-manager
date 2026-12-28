@@ -140,6 +140,16 @@ def entry(token, kind: str | None = None) -> dict | None:
     return e if kind is None or e.get("kind", "browser") == kind else None
 
 
+def login_id(token) -> str:
+    """Names a sign-in without being usable as one."""
+    return _token_key(token or "")
+
+
+def login_alive(lid) -> bool:
+    e = _load(LOGINS_FILE).get(lid) if isinstance(lid, str) else None
+    return bool(e and e.get("pw") == _load(PASSWORD_FILE).get("id") and e.get("until", 0) > time.time())
+
+
 def valid(token) -> bool:
     return entry(token) is not None
 

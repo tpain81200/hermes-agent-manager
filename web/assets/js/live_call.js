@@ -7,12 +7,15 @@
 // ignored and the card is shown to be tapped.
 import { el, icon, clear, toast, storage, api } from './util.js';
 import { on, live, state } from './app.js';
+import { askForNotices, noticesWanted } from './notices.js';
 import { autoPlayer } from './voice.js';
 import { mountFor as mountOwnerInput } from './owner_input.js';
 import { Vad, toWav, PcmStream, SentenceCutter, speakable, words, isEcho, isStopPhrase, soundsFinished, PAUSES } from './live_core.js';
 
 const SPECULATE_MS = 300;       // start transcribing this soon into a pause; thrown away if the person goes on talking
 const MAX_UTTERANCE_MS = 90000;
+const TAP_MS = 300;             // push to talk: a shorter press keeps listening until the next tap
+const TAIL_FRAMES = 10;         // and the last syllable after letting go still counts (0.2 s)
 const STILL_WORKING_MS = [20000, 60000]; // first and later "still working" during a silent long turn
 
 export const liveCallSupported = () => !!(window.isSecureContext && navigator.mediaDevices?.getUserMedia && window.AudioWorkletNode);
@@ -22,7 +25,21 @@ export const livePrefs = {
   set pause(v) { storage.set('live.pause', v); },
   get talkOver() { return storage.get('live.talkOver', true) !== false; },
   set talkOver(v) { storage.set('live.talkOver', !!v); },
+  /** Push to talk: the microphone only counts while the button is held. */
+  get ptt() { return storage.get('live.ptt', false) === true; },
+  set ptt(v) { storage.set('live.ptt', !!v); },
+  get face() { return storage.get('live.face', true) !== false; },
+  set face(v) { storage.set('live.face', !!v); },
 };
+
+/** Two eyes and a mouth on the circle. The mouth follows the voice (--mouth), the look follows data-state (app.css). */
+export function face() {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100'); svg.setAttribute('class', 'lc-face'); svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = '<g class="eyes"><ellipse cx="36" cy="43" rx="4.6" ry="6.6"/><ellipse cx="64" cy="43" rx="4.6" ry="6.6"/></g>'
+    + '<path class="smile" d="M38 62 Q50 71 62 62"/><ellipse class="mouth" cx="50" cy="64" rx="10.5" ry="9"/>'; // static markup
+  return svg;
+}
 
 let current = null;
 export const liveCallActive = () => !!current;
@@ -111,7 +128,7 @@ export class LiveCall {
     this.view = view; this.label = label; this.started = Date.now(); this.muted = false; this.ended = false; this.state = 'connecting';
     this.cutter = new SentenceCutter(); this.segment = ''; this.spoken = ''; this.drop = false;
     this.awaiting = false; this.transcribing = 0; this.lastEvent = Date.now(); this.quietSince = Date.now(); this.nudges = 0; this.sentAfter = view.maxRowId();
-    this.unsubs = []; this.timings = {};
+    this.unsubs = []; this.timings = {}; this.unsent = new Set(); this.hold = null; this.ptt = livePrefs.ptt;
   }
 
   // ---------------------------------------------------------------- start / end
@@ -150,6 +167,7 @@ export class LiveCall {
     this.timer = setInterval(() => this.tick(), 400);
     this.keepAwake(); this.onVisible = () => { if (!document.hidden) { this.keepAwake(); this.ctx.resume(); } };
     document.addEventListener('visibilitychange', this.onVisible);
+    this.onLeave = () => this.hangUp(true); window.addEventListener('pagehide', this.onLeave);
     this.ready = true; this.refresh();
   }
 
@@ -157,10 +175,12 @@ export class LiveCall {
 
   end(message) {
     if (this.ended) return;
+    if (this.ready) this.hangUp();
     this.ended = true; if (current === this) current = null;
     clearInterval(this.timer); clearTimeout(this.settle);
     this.unsubs.forEach(u => u()); this.unOwner?.();
-    document.removeEventListener('visibilitychange', this.onVisible); document.removeEventListener('keydown', this.onKey, true);
+    document.removeEventListener('visibilitychange', this.onVisible); document.removeEventListener('keydown', this.onKey, true); document.removeEventListener('keyup', this.onKeyUp, true);
+    window.removeEventListener('pagehide', this.onLeave);
     this.speaker?.clear();
     this.stream?.getTracks().forEach(t => t.stop());
     this.ctx?.close().catch(() => {});
@@ -170,12 +190,32 @@ export class LiveCall {
     if (message) toast(message, 'err');
   }
 
+  /** The agent finishes its work after the call, and the server tells when it is done. What was said just before hanging
+   *  up is still sent. closing: the page is going away, so only a request that needs no answer is possible. */
+  async hangUp(closing = false) {
+    if (this.vad?.speaking && !this.held) this.finishUtterance(); else if (this.hold && !this.held) this.finishHold();
+    const waiting = [...this.unsent]; this.unsent.clear();
+    const { profile, sid } = this.view, body = { profile, session_id: sid };
+    if (closing) { fetch('/api/live/hangup', { method: 'POST', keepalive: true, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-HAM-Request': '1' }, body: JSON.stringify(body) }).catch(() => {}); return; }
+    const said = [];
+    for (const u of waiting) {
+      const text = await u.job.done.catch(() => '');
+      if (words(text).length && !(u.playing && isEcho(text, this.spoken.slice(-1500)))) { said.push(text); body.interrupted ||= u.over; }
+    }
+    if (said.length) body.text = said.join(' ');
+    try {
+      const r = await api('/api/live/hangup', { body });
+      if (r.waiting && noticesWanted()) toast(`${this.label} keeps working. You will be told when it is done.`);
+    } catch (e) { if (said.length) toast(`Your last words were not sent: ${e.message}`, 'err'); }
+  }
+
   // ---------------------------------------------------------------- your side
   /** Something on the screen needs a tap: speech is ignored until it is dealt with. */
   get held() { return !!(this.view.watch?.prompts?.length || this.ownerHost?.childElementCount); }
 
   onFrame(f) {
     if (this.ended) return;
+    if (this.ptt) { this.onHoldFrame(f); return; }
     if (this.muted || this.held) { if (this.vad.speaking || this.vad.maybe) this.dropUtterance(); return; }
     const playing = this.speaker.audible;
     if (playing && !livePrefs.talkOver) { this.vad.reset(); return; }
@@ -188,6 +228,38 @@ export class LiveCall {
     if (!quiet) this.spec = null; // still talking
     if (quiet >= SPECULATE_MS && !this.spec) this.spec = this.transcribe(this.vad.snapshot());
     if (quiet >= long || (quiet >= short && this.spec?.text !== undefined && soundsFinished(this.spec.text)) || this.vad.speechMs > MAX_UTTERANCE_MS) this.finishUtterance();
+  }
+
+  // Push to talk: everything between press and release is sent, however noisy it is. No guessing about pauses.
+  onHoldFrame(f) {
+    this.vad.level = this.vad.rms(f);
+    const h = this.hold; if (!h) return;
+    if (this.held) { this.hold = null; this.refresh(); return; }
+    h.frames.push(f);
+    if ((h.tail && !--h.tail) || h.frames.length * 20 > MAX_UTTERANCE_MS) this.finishHold();
+  }
+  press() {
+    if (!this.ready || this.ended || this.held) return;
+    if (this.hold) { this.hold.tail ||= TAIL_FRAMES; this.hold.latched = false; return; } // the second tap of tap-to-talk
+    this.hold = { frames: [], over: this.speaker.busy, at: performance.now(), tail: 0, latched: false };
+    if (this.hold.over) this.speaker.pause();
+    this.note(''); this.refresh();
+  }
+  release() {
+    const h = this.hold; if (!h || h.tail || h.latched) return;
+    if (performance.now() - h.at < TAP_MS) h.latched = true; else h.tail = TAIL_FRAMES;
+    this.refresh();
+  }
+  finishHold() {
+    const h = this.hold; this.hold = null;
+    if (h.frames.length * 20 < 300) { if (this.speaker.paused) this.speaker.resume(); this.refresh(); return; }
+    this.submit({ frames: h.frames, over: h.over, playing: false, quietMs: 0 });
+  }
+  setPtt(yes) {
+    if (this.vad?.speaking && !this.held) this.finishUtterance(); else if (this.hold && !this.held) this.finishHold();
+    this.ptt = livePrefs.ptt = yes;
+    if (yes && this.muted) this.setMuted(false);
+    this.paintButtons(); this.refresh();
   }
 
   dropUtterance() { this.vad.reset(); this.spec = null; this.speaker.duck(false); if (this.speaker.paused) this.speaker.resume(); this.refresh(); }
@@ -207,17 +279,21 @@ export class LiveCall {
   }
 
   async finishUtterance() {
-    const quietMs = this.vad.silenceMs, heardAt = performance.now() - quietMs;
-    const spec = this.spec, over = this.talkedOver; this.spec = null; this.talkedOver = false;
+    const quietMs = this.vad.silenceMs, spec = this.spec, over = this.talkedOver; this.spec = null; this.talkedOver = false;
     const u = this.vad.finish();
-    const job = spec || this.transcribe(u.frames);
+    return this.submit({ frames: u.frames, spec, over, playing: u.duringPlayback, quietMs });
+  }
+
+  async submit({ frames, spec = null, over, playing, quietMs }) {
+    const heardAt = performance.now() - quietMs, job = spec || this.transcribe(frames);
+    const mine = { job, over, playing }; this.unsent.add(mine);
     this.transcribing++; this.refresh();
     let text = '';
     try { text = await job.done; } catch (e) { if (!this.ended) toast(`Did not catch that: ${e.message}`, 'err'); }
     this.transcribing--;
     if (this.ended) return;
     // Order matters when someone speaks twice quickly: the second waits for the first to be handed over.
-    this.chain = (this.chain || Promise.resolve()).then(() => this.said(text, { over, playing: u.duringPlayback, heardAt })).catch(() => {});
+    this.chain = (this.chain || Promise.resolve()).then(() => { if (this.unsent.delete(mine)) return this.said(text, { over, playing, heardAt }); }).catch(() => {});
   }
 
   async said(text, { over, playing, heardAt }) {
@@ -277,7 +353,7 @@ export class LiveCall {
   tick() {
     if (this.ended) return;
     const running = !!this.view.watch?.running, now = Date.now();
-    if (this.speaker.busy || this.vad.speaking) this.quietSince = now;
+    if (this.speaker.busy || this.vad.speaking || this.hold) this.quietSince = now;
     // A reply that arrived while the connection was down has no events left: read it from the stored messages.
     if (this.awaiting && !running && live.connected && now - this.lastEvent > 6000) {
       const row = this.view.rows.filter(r => r.kind === 'assistant' && r.text && r.id > this.sentAfter).at(-1);
@@ -293,7 +369,7 @@ export class LiveCall {
     if (!this.ready) return 'connecting';
     if (!live.connected) return 'reconnecting';
     if (this.held) return 'waiting';
-    if (this.vad.speaking) return 'hearing';
+    if (this.vad.speaking || this.hold) return 'hearing';
     if (this.transcribing) return 'transcribing';
     if (this.speaker.busy && !this.speaker.paused) return 'speaking';
     if (this.view.watch?.running || this.awaiting) return this.tool ? 'working' : 'thinking';
@@ -306,15 +382,17 @@ export class LiveCall {
     if (s !== this.state) {
       if (s === 'thinking' && !['working', 'speaking', 'transcribing', 'hearing'].includes(this.state)) this.busySince = Date.now();
       if (s === 'transcribing') this.busySince = Date.now();
-      this.state = s; this.root.dataset.state = s; this.stateEl.textContent = LABEL[s];
+      this.state = s; this.root.dataset.state = s;
       if (s === 'waiting') this.askForTap(); // after the state is set: it stops the speaker, which calls refresh() again
     }
+    const label = this.ptt && s === 'listening' ? 'Ready' : LABEL[s];
+    if (this.stateEl.textContent !== label) this.stateEl.textContent = label;
     if (s === 'speaking') { const t = this.speaker.nowSaying; if (t && t !== this.captionAgent.textContent) { this.captionAgent.textContent = t;
       if (this.timings.sentAt && !this.timings.firstSoundAt) this.timings.firstSoundAt = performance.now(); } }
     const secs = Math.floor((Date.now() - (this.busySince || Date.now())) / 1000);
     const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`;
     const detail = s === 'working' ? `Using ${this.tool.replace(/^mcp_+/, '').replace(/_+/g, ' ')} · ${clock(secs)}` : s === 'thinking' ? (secs > 3 ? clock(secs) : '')
-      : s === 'speaking' ? (livePrefs.talkOver ? 'Talk or tap the circle to interrupt' : 'Tap the circle to interrupt') : s === 'waiting' ? 'Voice cannot answer this. Tap below.' : s === 'listening' ? 'Just talk' : s === 'muted' ? 'It cannot hear you' : '';
+      : s === 'speaking' ? (this.ptt ? 'Hold to talk, or tap the circle to stop it' : livePrefs.talkOver ? 'Talk or tap the circle to interrupt' : 'Tap the circle to interrupt') : s === 'waiting' ? 'Voice cannot answer this. Tap below.' : s === 'listening' ? (this.ptt ? 'Hold the button while you talk' : 'Just talk') : s === 'hearing' && this.ptt ? (this.hold?.latched ? 'Tap again to send' : 'Let go to send') : s === 'muted' ? 'It cannot hear you' : '';
     if (this.detailEl.textContent !== detail) this.detailEl.textContent = detail;
     const time = clock(Math.floor((Date.now() - this.started) / 1000)); if (this.timeEl.textContent !== time) this.timeEl.textContent = time;
     const prompts = this.view.watch?.prompts || [], sig = JSON.stringify(prompts);
@@ -332,19 +410,29 @@ export class LiveCall {
   setMuted(m) {
     this.muted = m;
     this.stream?.getAudioTracks().forEach(t => { t.enabled = !m; });
-    if (m && this.vad) this.dropUtterance();
+    // Muting ends the turn: what was already said is sent, not lost.
+    if (m && this.vad) { if (this.vad.speaking && !this.held) this.finishUtterance(); else this.dropUtterance(); }
     this.muteBtn.classList.toggle('on', m); this.muteBtn.setAttribute('aria-pressed', String(m));
     clear(this.muteBtn).append(icon(m ? 'micOff' : 'mic'), el('span', { text: m ? 'Unmute' : 'Mute' }));
     this.root.classList.toggle('is-muted', m); this.refresh();
+  }
+
+  paintButtons() {
+    this.muteBtn.hidden = this.ptt; this.holdBtn.hidden = !this.ptt;
+    clear(this.modeBtn).append(icon(this.ptt ? 'mic' : 'volume'), this.ptt ? 'Push to talk' : 'Hands-free');
+    this.modeBtn.setAttribute('aria-pressed', String(this.ptt));
+    (this.ptt ? this.holdBtn : this.endBtn).focus({ preventScroll: true });
   }
 
   animate() {
     if (this.ended) return;
     let v = 0;
     if (this.state === 'speaking') { const d = this.wave ||= new Uint8Array(512); this.speaker.meter.getByteTimeDomainData(d); for (const x of d) v = Math.max(v, Math.abs(x - 128) / 90); }
-    else if (this.vad && !this.muted) v = this.vad.level * 9;
+    else if (this.vad && !this.muted && (!this.ptt || this.hold)) v = this.vad.level * 9;
     this.lv = Math.max(Math.min(1, v), (this.lv || 0) * 0.86);
     this.orb.style.setProperty('--lv', this.lv.toFixed(3));
+    const open = this.state === 'speaking' ? Math.min(1, v * 1.25) : 0; this.mouth = (this.mouth || 0) + (open - (this.mouth || 0)) * 0.45; // quick, so it looks like talking
+    this.orb.style.setProperty('--mouth', this.mouth.toFixed(3));
     requestAnimationFrame(() => this.animate());
   }
 
@@ -353,32 +441,40 @@ export class LiveCall {
     this.timeEl = el('span', { class: 'lc-time', text: '0:00' });
     this.stateEl = el('div', { class: 'lc-state', role: 'status', 'aria-live': 'polite', text: LABEL.connecting });
     this.detailEl = el('div', { class: 'lc-detail' });
-    this.orb = el('button', { class: 'lc-orb', type: 'button', 'aria-label': 'Interrupt' }, el('i'), el('b'));
+    this.orb = el('button', { class: 'lc-orb', type: 'button', 'aria-label': 'Interrupt' }, el('i'), el('b'), livePrefs.face ? face() : null);
     this.orb.addEventListener('click', () => this.interruptSpeech());
     this.captionYou = el('div', { class: 'lc-you' }); this.captionAgent = el('div', { class: 'lc-agent' }); this.noteEl = el('div', { class: 'lc-note', role: 'alert' });
     this.cards = el('div'); this.ownerHost = el('div');
     this.muteBtn = el('button', { class: 'lc-btn', type: 'button', 'aria-pressed': 'false' }, icon('mic'), el('span', { text: 'Mute' }));
     this.muteBtn.addEventListener('click', () => this.setMuted(!this.muted));
     this.endBtn = el('button', { class: 'lc-btn lc-end', type: 'button' }, icon('phoneOff'), el('span', { text: 'End' }));
-    this.endBtn.addEventListener('click', () => this.end());
+    this.endBtn.addEventListener('click', () => { if (this.ready && (this.view.watch?.running || this.awaiting || this.unsent.size || this.vad?.speaking) && noticesWanted()) askForNotices(); this.end(); });
+    this.holdBtn = el('button', { class: 'lc-btn lc-hold', type: 'button', 'aria-label': 'Hold to talk, or tap to start and tap again to send' }, icon('mic'), el('span', { text: 'Hold to talk' }));
+    this.holdBtn.addEventListener('pointerdown', (e) => { if (e.button) return; e.preventDefault(); this.holdBtn.setPointerCapture(e.pointerId); this.press(); });
+    for (const t of ['pointerup', 'pointercancel']) this.holdBtn.addEventListener(t, () => this.release());
+    this.holdBtn.addEventListener('contextmenu', (e) => e.preventDefault()); // a long press on a phone
+    this.modeBtn = el('button', { class: 'lc-mode', type: 'button', title: 'Push to talk is for noisy places' });
+    this.modeBtn.addEventListener('click', () => this.setPtt(!this.ptt));
     this.root = el('div', { class: 'live-call', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Live call with ${this.label}` },
-      el('div', { class: 'lc-head' }, el('strong', { text: this.label }), this.timeEl),
+      el('div', { class: 'lc-head' }, el('strong', { text: this.label }), this.timeEl, this.modeBtn),
       el('div', { class: 'lc-mid' }, this.orb, this.stateEl, this.detailEl, el('div', { class: 'lc-cards' }, this.ownerHost, this.cards), el('div', { class: 'lc-captions' }, this.captionYou, this.captionAgent, this.noteEl)),
-      el('div', { class: 'lc-foot' }, this.muteBtn, this.endBtn));
+      el('div', { class: 'lc-foot' }, this.muteBtn, this.holdBtn, this.endBtn));
     this.root.dataset.state = 'connecting';
     this.unOwner = mountOwnerInput(this.ownerHost, this.view.profile);
     document.body.append(this.root);
     this.onKey = (e) => { // shortcuts of the page underneath must not fire during a call
       if (document.getElementById('overlay-root')?.childElementCount || !this.root.contains(e.target) && e.target !== document.body) return;
       if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
-      if (e.key === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.setMuted(!this.muted); }
+      if (this.ptt && e.key === ' ') { e.preventDefault(); e.stopPropagation(); if (!e.repeat) this.press(); return; }
+      if (e.key === 'm' && !this.ptt && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); this.setMuted(!this.muted); }
       if (e.key !== 'Tab' && e.key !== 'Enter' && e.key !== ' ') e.stopPropagation();
     };
-    document.addEventListener('keydown', this.onKey, true);
-    this.endBtn.focus({ preventScroll: true });
+    this.onKeyUp = (e) => { if (this.ptt && e.key === ' ') { e.preventDefault(); e.stopPropagation(); this.release(); } };
+    document.addEventListener('keydown', this.onKey, true); document.addEventListener('keyup', this.onKeyUp, true);
+    this.paintButtons();
     requestAnimationFrame(() => this.animate());
   }
 }
 
 // Read-only introspection for UI tests and for reading the measured delays in the browser console.
-Object.defineProperty(window, '__hamLive', { value: { state: () => current && ({ state: current.state, muted: current.muted, saying: current.speaker?.nowSaying || '', queued: current.speaker?.queue.length || 0, busy: !!current.speaker?.busy, engine: current.speaker?.engine || '', timings: { ...current.timings }, ctx: current.ctx?.state, floor: current.vad?.floor, level: current.vad?.level }) } });
+Object.defineProperty(window, '__hamLive', { value: { state: () => current && ({ state: current.state, muted: current.muted, ptt: current.ptt, mouth: current.mouth, saying: current.speaker?.nowSaying || '', queued: current.speaker?.queue.length || 0, busy: !!current.speaker?.busy, engine: current.speaker?.engine || '', timings: { ...current.timings }, ctx: current.ctx?.state, floor: current.vad?.floor, level: current.vad?.level }) } });

@@ -228,7 +228,7 @@ async def main():
         dport = random.randint(40001, 60000)
         proc = subprocess.Popen(["google-chrome", "--headless=new", "--no-sandbox", "--disable-gpu", f"--remote-debugging-port={dport}",
                                  "--remote-debugging-address=127.0.0.1", f"--user-data-dir={tempfile.mkdtemp(dir=TMP)}",
-                                 "--autoplay-policy=document-user-activation-required", *flags, "about:blank"],
+                                 "--autoplay-policy=document-user-activation-required", "--deny-permission-prompts", *flags, "about:blank"],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             async with aiohttp.ClientSession() as s:
@@ -429,10 +429,75 @@ async def main():
         t.ok(len(bridge.stt) == heard and len(bridge.sent()) == n, tag + "nothing is heard while muted")
         await b.click(".lc-btn")
         t.ok(await b.until(st("listening"), 2), tag + "unmute")
+
+        # --- muting ends the turn: what was already said is sent (in the middle of it, and while it is being transcribed)
+        for when, wait in (("before the end of the turn was found", 1.0), ("while the pause is still running", SPEECH_S + 0.35)):
+            bridge.transcripts, n = [f"Muted {when}."], len(bridge.sent())
+            await b.js("window.__say()")
+            await b.until(st("hearing"), 2)
+            await asyncio.sleep(wait if wait < 1.2 else wait - 0.3)
+            await b.click(".lc-btn")
+            t.ok(await b.until(lambda: len(bridge.sent()) > n, 4) and bridge.sent()[-1][1]["text"] == bridge.transcripts[0], tag + f"muted {when}: the words are sent")
+            await event("message.start")
+            await event("message.complete", {"text": "", "status": "complete"})
+            await asyncio.sleep(0.3)
+            t.ok(len(bridge.sent()) == n + 1, tag + "once")
+            await asyncio.sleep(max(0, SPEECH_S - 1.5))
+            await b.click(".lc-btn")
+            await b.until(st("listening"), 4)
+
+        # --- push to talk
+        n = len(bridge.sent())
+        await b.click(".lc-mode")
+        t.ok(await b.js("window.__hamLive.state().ptt && document.querySelector('.lc-state').textContent === 'Ready'"), tag + "switches to push to talk during the call")
+        await b.shot(f"ptt-{size[0]}")
+        await b.js("window.__say()")
+        await asyncio.sleep(SPEECH_S + 1.8)
+        t.ok(len(bridge.sent()) == n and await b.js(st("listening")), tag + "nothing is heard while the button is up")
+        bridge.transcripts, noise = ["Over the noise."], len(bridge.stt)
+        hold = "document.querySelector('.lc-hold').dispatchEvent(new PointerEvent('%s', {pointerId: 1, button: 0, bubbles: true}))"
+        await b.js("document.querySelector('.lc-hold').setPointerCapture = () => {}")
+        await b.js(hold % "pointerdown")
+        await b.js("window.__say()")
+        t.ok(await b.until(st("hearing"), 1), tag + "holding the button listens")
+        await asyncio.sleep(SPEECH_S + 2.2)
+        t.ok(len(bridge.sent()) == n and len(bridge.stt) == noise, tag + "a long pause does not end the turn while it is held")
+        await b.js(hold % "pointerup")
+        t.ok(await b.until(lambda: len(bridge.sent()) == n + 1, 4) and bridge.sent()[-1][1]["text"] == "Over the noise.", tag + "letting go sends it")
+        await event("message.start")
+        await event("message.complete", {"text": "", "status": "complete"})
+        await b.until(st("listening"), 4)
+        bridge.transcripts = ["Tapped twice."]
+        await b.click(".lc-hold")
+        await b.js("window.__say()")
+        await asyncio.sleep(1.0)
+        t.ok(await b.js(st("hearing")), tag + "a short tap keeps listening")
+        await b.click(".lc-hold")
+        t.ok(await b.until(lambda: len(bridge.sent()) == n + 2, 4) and bridge.sent()[-1][1]["text"] == "Tapped twice.", tag + "and the next tap sends")
+        await event("message.start")
+        await event("message.complete", {"text": "", "status": "complete"})
+        await b.until(st("listening"), 4)
+        await asyncio.sleep(max(0, SPEECH_S - 1.5))  # the rest of the recording must not count as new speech
+        await b.click(".lc-mode")
+        t.ok(await b.js("!window.__hamLive.state().ptt && document.querySelector('.lc-hold').hidden"), tag + "back to hands-free")
+
+        # --- the face moves with the voice
+        await event("message.start")
+        await event("message.complete", {"text": "A sentence to look at while the mouth is moving along with it.", "status": "complete"})
+        t.ok(await b.until(st("speaking") + " && window.__hamLive.state().mouth > 0.15", 4), tag + "the mouth opens with the voice")
+        t.ok(await b.until(st("listening") + " && window.__hamLive.state().mouth < 0.05", 9), tag + "and closes afterwards")
         fits = await b.js("(() => { const r = document.querySelector('.lc-end').getBoundingClientRect(); return r.bottom <= innerHeight && r.right <= innerWidth && document.documentElement.scrollWidth <= innerWidth; })()")
         t.ok(fits, tag + "everything fits the screen")
+        bridge.transcripts, n = ["And water the plants."], len(bridge.sent())
+        await b.js("window.__say()")
+        await b.until(st("hearing"), 2)
+        await asyncio.sleep(1.0)
         await b.click(".lc-end")
         t.ok(await b.until("!document.querySelector('.live-call') && window.__hamLive.state() === null && window.__micTrack.readyState === 'ended'", 2), tag + "end closes the call and releases the microphone")
+        t.ok(await b.until(lambda: len(bridge.sent()) > n, 5) and bridge.sent()[-1][1]["text"] == "And water the plants.", tag + "words said just before hanging up are still sent")
+        await event("message.start")
+        await event("message.complete", {"text": "The plants are **watered**.", "status": "complete"})
+        t.ok(await b.until("[...document.querySelectorAll('.toast')].some(x => /is done: The plants are watered/.test(x.textContent))", 8), tag + "and the page tells when the agent has finished")
         t.ok(not any(m == "approval.respond" and p["choice"] != "deny" for _, m, p in bridge.calls), tag + "nothing was ever approved")
 
         # --- the other agents, and leaving the chat ends the call
@@ -443,7 +508,7 @@ async def main():
             await b.until(st("listening"))
             await asyncio.sleep(0.7)
             await b.js("window.__say()")
-            t.ok(await b.until(lambda: len(bridge.sent()) > n, 8) and bridge.sent()[-1][1]["session_id"] == f"sess_{who}", tag + f"a call with {who} goes into {who}'s own session")
+            t.ok(await b.until(lambda: len(bridge.sent()) > n, 8) and bridge.sent()[-1][1]["session_id"] == f"sess_{who}", tag + f"a call with {who} goes into {who}'s own session" )
             await b.js("location.hash = '#/settings'")
             t.ok(await b.until("!document.querySelector('.live-call')", 2), tag + "leaving the chat ends the call")
 
