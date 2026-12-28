@@ -374,7 +374,7 @@ class _ChatsListState extends State<ChatsList> with Every {
   Widget _card(AppState app, Agent a, Session? r, String? sel) {
     final p = context.pal, busy = app.busy(a), selected = sel == '${a.id}:${a.chatId ?? ''}';
     final gw = app.chatApp(a.id);
-    final online = app.hermesConnected && (gw.isEmpty || gw['state'] == 'connected');
+    final online = app.agentUp(a.id) && (gw.isEmpty || gw['state'] == 'connected');
     final last = toDate(r?.lastAt ?? a.chat['last_activity_at'] ?? a.chat['started_at']);
     final at = (last?.millisecondsSinceEpoch ?? 0) / 1000, key = 'chats.seen.${a.id}';
     final seen = app.prefs.get<num?>(key, null);

@@ -1,6 +1,6 @@
 // "Talk": start a Live call with an agent from anywhere, in one tap. The call itself is live_call.js.
-import { el, icon, toast, api } from './util.js';
-import { state, go, refreshBoot } from './app.js';
+import { el, icon, toast, api, avatarFor } from './util.js';
+import { state, go, refreshBoot, hermesUp } from './app.js';
 import { liveCallSupported, liveCallActive, newAudioContext, livePrefs, face } from './live_call.js';
 import { readyView, viewProblem } from './views/chats.js';
 
@@ -24,7 +24,7 @@ export async function talkTo(profile) {
   let cancelled = false;
   const cancel = el('button', { class: 'lc-btn lc-end', type: 'button' }, icon('phoneOff'), el('span', { text: 'Cancel' }));
   const cover = el('div', { class: 'live-call', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Calling ${label}`, 'data-state': 'thinking' },
-    el('div', { class: 'lc-head' }, el('strong', { text: label })),
+    el('div', { class: 'lc-head' }, avatarFor(profile, label, 'sm'), el('strong', { text: label })),
     el('div', { class: 'lc-mid' }, el('div', { class: 'lc-orb' }, el('i'), el('b'), livePrefs.face ? face() : null), el('div', { class: 'lc-state', role: 'status', text: 'Connecting…' }), el('div', { class: 'lc-detail' })),
     el('div', { class: 'lc-foot' }, cancel));
   cancel.addEventListener('click', () => { cancelled = true; });
@@ -41,7 +41,7 @@ export async function talkTo(profile) {
     while (!cancelled && !(view = readyView(profile, s.session_id))) {
       const problem = viewProblem();
       if (problem) throw new Error(problem);
-      if (Date.now() > until) throw new Error(state.gatewayConnected ? 'the conversation did not open in time' : 'Hermes is not running on the server');
+      if (Date.now() > until) throw new Error(hermesUp(profile) ? 'the conversation did not open in time' : 'Hermes is not running on the server');
       await new Promise(r => setTimeout(r, 60));
     }
     if (!cancelled) { view.startCall(ctx); call = view.call; }

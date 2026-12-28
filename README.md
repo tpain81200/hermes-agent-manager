@@ -8,6 +8,10 @@ installation. It runs next to Hermes on Linux or macOS, for one owner, with a pa
   (brief, warm, storyteller or your own words), and a small face that moves with the voice (can be turned off).
 - **Chats**: every conversation of every agent. The conversation from your chat app (Telegram, Signal, Slack, ...) continues here, both ways.
 - **Agents are discovered**: each Hermes profile appears by itself. Names, order, voices and the main chat are set in Settings.
+- **Several servers as one**: add other Hermes Agent Manager servers in Settings, and all their agents appear in one list: chats, Live calls,
+  approvals, jobs and voices. A server that is switched off does not disturb the rest.
+- **Notifications** (app): new messages, questions and finished jobs, from all servers, without a push account.
+- **Pictures**: give each agent its own.
 - **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
 - **The rest**: scheduled jobs, skills, memory, logs, toolsets and plugins, agent-to-agent conversations, Claude Code sessions.
 

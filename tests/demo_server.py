@@ -4,7 +4,7 @@ or the internet: the gateway is scripted and Fish Audio is a tone generator.
 Usage: .venv/bin/python tests/demo_server.py PORT     (password: demo-password-123; Ctrl-C or a TERM signal ends it)
 
 Whatever is sent to an agent gets a short scripted reply. A message with the word "slow" takes 12 seconds, so that there is
-time to hang up a call or to press Stop."""
+time to hang up a call or to press Stop. A message with the word "approve" asks for an approval first."""
 import asyncio
 import json
 import math
@@ -105,7 +105,7 @@ PLUGINS = [("notes", "Notes", "Quick notes the agent can search.", True, ["note_
 class Bridge(GatewayBridge):
     def __init__(self):
         super().__init__()
-        self.connected, self.connected_at, self.turns = True, NOW - 7200, {}
+        self.connected, self.connected_at, self.turns, self.asked = True, NOW - 7200, {}, {}
 
     def start(self):
         pass
@@ -129,6 +129,9 @@ class Bridge(GatewayBridge):
         if method == "prompt.submit":
             self.turns[sid] = asyncio.create_task(self.answer(p, sid, params["text"]))
             return {"admission_id": f"a{int(time.time() * 1000)}", "status": "accepted"}
+        if method == "approval.respond":
+            self.asked.pop(params["prompt_id"]).set_result(params["choice"])
+            return {"ok": True}
         if method == "session.interrupt" and sid in self.turns:
             self.turns.pop(sid).cancel()
             await self.event(sid, "message.complete", {"text": "", "status": "interrupted"})
@@ -145,6 +148,12 @@ class Bridge(GatewayBridge):
             await self.event(sid, "tool.start", {"tool_id": "t1", "name": "web_search", "args": {"query": "herbs"}, "context": "herbs"})
             await asyncio.sleep(12)
             await self.event(sid, "tool.complete", {"tool_id": "t1", "name": "web_search", "result": "done"})
+        if "approve" in text.lower():
+            pid = f"p{int(time.time() * 1000)}"
+            self.asked[pid] = asyncio.get_running_loop().create_future()
+            await self.event(sid, "approval.request", {"prompt_id": pid, "command": "water-the-garden --all", "description": "Water all pots", "choices": ["once", "deny"]})
+            await self.asked[pid]
+            await self.event(sid, "approval.settled", {"prompt_id": pid})
         for w in SAY.split(" "):
             await self.event(sid, "message.delta", {"text": w + " "})
             await asyncio.sleep(0.03)

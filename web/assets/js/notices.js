@@ -1,6 +1,6 @@
 // "The agent is done" after a call: a toast while the page is on the screen, else a notification. With Web Push it also
 // arrives when the browser is asleep or closed (server/push.py). Only this browser's own choice is kept here.
-import { api, storage, toast } from './util.js';
+import { api, storage, toast, pictureOf } from './util.js';
 import { on, go } from './app.js';
 
 const supported = () => !!(window.isSecureContext && 'serviceWorker' in navigator && 'Notification' in window);
@@ -51,7 +51,7 @@ async function show(n) {
   if (document.visibilityState === 'visible') { toast(n.text ? `${n.title}: ${n.text}` : n.title, n.kind === 'done' ? 'ok' : 'err', () => go(hashOf(n))); return; }
   if (noticeState() !== 'on') return;
   const reg = await navigator.serviceWorker.ready; // the same tag as the push, so it is never shown twice
-  await reg.showNotification(n.title, { body: n.text, tag: n.id, icon: '/assets/icon-192.png', data: { hash: hashOf(n) } });
+  await reg.showNotification(n.title, { body: n.text, tag: n.id, icon: pictureOf(n.profile) || '/assets/icon-192.png', data: { hash: hashOf(n) } });
 }
 
 const catchUp = () => api(`/api/live/notices?after=${storage.get('live.lastNotice', 0)}`).then(r => { for (const n of r.notices.slice(-3)) show(n); }).catch(() => {});

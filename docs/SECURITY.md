@@ -9,6 +9,13 @@ private network or behind HTTPS, and pick a long password.
   content security policy, no third-party code.
 - Apps: `Authorization: Bearer`. A cookie sent along with it does not count. Each app can be signed out in Settings.
 - Hermes: single-use tickets from its private local socket. No Hermes token is stored.
+- Added servers: your server signs in to them and passes requests on. Browsers and apps never get those sign-ins; they are in
+  `data/secrets/server_<id>.json` (mode 600), belong to one address, and are only ever sent there: `https://` only, no redirects followed.
+  The agent named in a request alone decides which server gets it, and your server's own checks (host, origin, sign-in) come first. Only
+  agent routes are passed on, never sign-in, password or server routes, and never a request that came from another server. Answers count as
+  data: no web page of another server is delivered under your address. Whoever controls a server you add can show you what it likes in the
+  names of its own agents, but not in those of others.
+- Agent pictures: PNG, JPEG or WebP, recognised by content, 3 MB and 2048 x 2048 at most, drawn again before upload (no photo details).
 - The Fish Audio key is in `data/secrets/fish_api_key` (mode 600). No route returns it.
 - Known secret formats are masked in what is shown and spoken. That is a safety net, not a guarantee.
 - Live calls cannot approve anything. Approvals and private requests need a tap, and speech that is nothing but approval words is marked as spoken.

@@ -53,10 +53,10 @@ Authorization: Bearer hamt_...
 
 ```json
 {
-  "app": "hermes-agent-manager", "version": "0.1.0", "api": 1,
+  "app": "hermes-agent-manager", "version": "0.2.0", "api": 1,
   "name": "Hermes",
   "agents": [
-    {"id": "default", "label": "Hermes",
+    {"id": "default", "label": "Hermes", "picture": "",
      "chat": {"id": "20260101_...", "source": "telegram", "title": "...", "message_count": 12,
               "last_activity_at": 0.0, "started_at": 0.0, "ended_at": null, "routed": true, "chat_type": "dm", "model": "..."}}
   ],
@@ -71,6 +71,9 @@ Authorization: Bearer hamt_...
 
 - `agents` is the list to show, in order. `id` is the Hermes profile; every other route calls it `profile`.
 - `chat` is the agent's main conversation (the one its chat app uses: Telegram, Slack, Signal, ...), or `null`.
+- `picture` is empty, or changes with the agent's picture: `GET /api/agents/picture?profile=&v=<picture>`. Set one with
+  `POST /api/agents/picture {"profile", "data_b64"}` (PNG, JPEG, WebP; 3 MB, 2048 x 2048), remove it with `POST /api/agents/picture/remove {"profile"}`.
+- `servers`, and `server` and `up` on an agent: only when other servers were added, see section 9.
 - `bridge.connected` is false while Hermes itself is not running. Reading still works, sending does not.
 
 `GET /api/status` (poll every 10 s or so): `{"gateway": {"service", "pid_alive", "uptime", "version", "chat": {"<profile>": {"platform", "state", "at"}}}, "bridge", "claude_running", "watches": {"<profile>:<session>": {"running", "pending"}}, "now"}`.
@@ -135,7 +138,13 @@ Wait for a `watch` message with `"attached": true` before sending. Every request
 | `routes` | an agent's main conversation changed: load `/api/bootstrap` again |
 | `sessions_changed` | load the session list again |
 | `settings` | names, voices or agents changed: load `/api/bootstrap` again |
+| `news` | `notice`: a new message, a question or a finished job, see below |
+| `servers` | `servers`: the state of an added server changed |
 | `owner_input` | `pending`: an agent asks for something private, see section 8 |
+
+**News**, for notifications: `{"id", "at", "kind", "profile", "session_id", "label", "title", "text", "picture", "page", "tag"}`. `kind` is `reply`,
+`waiting` (needs an answer), `job` or `job_failed`. `page` is where a tap goes (`chats/<profile>/<id>`), a newer entry with the same `tag`
+replaces the older one. `GET /api/news?after=<at>` -> `{"news", "now"}` lists those of the last day since the server started.
 
 Event types worth handling: `message.start`, `message.delta` (`payload.text` is a piece of the reply), `message.interim`,
 `message.complete` (`payload.text` full reply, `status`), `tool.start` / `tool.complete` (`payload.name`),
@@ -231,14 +240,30 @@ POST /api/owner-input/respond
 
 Never store or log the secret.
 
-## 9. Other routes the web app uses
+## 9. Several servers
+
+After other servers were added, their agents are in every list, and `profile` is `"<server id>~<profile>"`. A client treats that as any other
+id: every agent route and socket operation takes it, and this server passes the request on. On such an agent `server` is `{"id", "name"}`
+and `up` says whether messages can reach it.
+
+| Route | What |
+|---|---|
+| `GET /api/servers` | `{"servers": [{"id", "name", "url", "state", "error", "hermes", "agents"}]}`; `state`: `online`, `offline`, `sign_in`, `connecting` |
+| `POST /api/servers/check {"url"}` or `{"id"}` | begin to add one, or to sign in again: `{"attempt", "step", "name", "title", "label", "digits", "error"}` |
+| `POST /api/servers/code {"attempt", "code"}` | when `step` is `code`: a page in front wants it. Answers with the next step |
+| `POST /api/servers/add {"attempt", "password", "name"}` | when `step` is `password`, or `ready` (no password needed) |
+| `POST /api/servers/rename {"id", "name"}`, `/remove {"id"}`, `/retry {}` | |
+
+No route returns a sign-in. `502` with a text means that the other server is away or wants a new sign-in.
+
+## 10. Other routes the web app uses
 
 Scheduled jobs: `GET /api/cron/jobs`, `GET /api/cron/runs?profile=&job=`, `POST /api/cron/{pause,resume,trigger,delete,update}`
 with `{"profile", "job", "confirm": true}`. Skills, memory, logs: `/api/manage/*`. Skills hub, toolsets, plugins, MCP: `/api/caps/*`.
 Agent-to-agent conversations: `/api/agentline`. Claude Code: `/api/claude/*` and `cc.*` socket operations. These work with a token too,
 but may change between versions; read `server/` before depending on them.
 
-## 10. Errors
+## 11. Errors
 
 `{"error": "text for the user"}` with a 4xx or 5xx status. `502` means Hermes refused or is not running. Changes that need care want
 `"confirm": true`; ask the user first.

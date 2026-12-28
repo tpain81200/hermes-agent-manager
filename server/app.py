@@ -19,14 +19,14 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, auth, documents, followup, hermes_voice, live, owner_input, platforms, redact, routes_claude_live, routes_extra, routes_settings, settings, voice
+from . import agentline, auth, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
 
 PREFS_PATH = config.DATA_DIR / "prefs.json"
 MAX_WATCHES_PER_CONN = 16
-PREF_KEY_RE = re.compile(r"^(hermes:[a-z0-9_-]{1,64}:[A-Za-z0-9_.:-]{1,128}|claude:[0-9a-f-]{36}(:agent-[0-9a-f]{6,64})?)$")
+PREF_KEY_RE = re.compile(r"^(hermes:(?:s[0-9a-f]{8}~)?[a-z0-9_-]{1,64}:[A-Za-z0-9_.:-]{1,128}|claude:[0-9a-f-]{36}(:agent-[0-9a-f]{6,64})?)$")
 PREF_KINDS = ("pins", "archived", "hidden")
 
 AUDIO_EXT = {".m4a": "audio/mp4", ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg",
@@ -124,14 +124,16 @@ async def api_bootstrap(request):
             pin = os.environ.get(f"HAM_TEST_PIN_{p.upper()}")  # test-only: stand-in for the chat session
             if pin:
                 sig = store.session(p, pin)
-            agents.append({"id": p, "label": config.PROFILE_LABELS.get(p, p.title()),
+            agents.append({"id": p, "label": config.PROFILE_LABELS.get(p, p.title()), "picture": pictures.version(p),
                            "chat": _pinned_view(sig)})
         return agents
 
     agents = await asyncio.to_thread(collect)
     return web.json_response({
         "app": config.APP_ID, "version": config.VERSION, "api": config.API_VERSION, "name": settings.load()["name"],
-        "profiles": [{"id": p, "label": config.PROFILE_LABELS.get(p, p.title()), "agent": p in config.AGENT_PROFILES}
+        "instance": request.app["servers"].instance,
+        "profiles": [{"id": p, "label": config.PROFILE_LABELS.get(p, p.title()), "agent": p in config.AGENT_PROFILES,
+                      "picture": pictures.version(p)}
                      for p in config.PROFILES if config.profile_home(p).is_dir()],
         "agents": agents,
         "platforms": {**platforms.LABELS, **{a["chat"]["source"]: platforms.label(a["chat"]["source"]) for a in agents
@@ -388,7 +390,8 @@ async def api_chat_document(request):
     """Save a spreadsheet/PDF/Office/text file in the profile's Hermes document cache and return the note line
     the browser appends to the message text (the gateway admits only image attachments; see server/documents.py)."""
     # Only this route may exceed the app-wide body cap: a 25 MB file is ~33.4 MB as base64.
-    request = request.clone(client_max_size=documents.MAX_DOC_REQUEST)
+    if "body" not in request:  # else servers.py has read it, under the same limit
+        request = request.clone(client_max_size=documents.MAX_DOC_REQUEST)
     body = await _json_body(request, limit=documents.MAX_DOC_REQUEST)
     profile = body.get("profile")
     if profile not in config.AGENT_PROFILES and profile not in config.PROFILES:
@@ -608,6 +611,8 @@ class BrowserConn:
         self.watching: dict[tuple[str, str], int] = {}  # (profile, sid) -> last db row id sent
         self.lock = asyncio.Lock()
         self.tasks: set = set()
+        self.server = False  # another server that added this one, not the owner's browser or app
+        self.links: dict[str, servers.Link] = {}
 
     async def send(self, msg: dict):
         if self.ws.closed:
@@ -626,6 +631,7 @@ async def browser_ws(request):
     bridge: GatewayBridge = app["bridge"]
     conn = BrowserConn(ws, app)
     conn.token = auth.credential(request)
+    conn.server = servers.HEADER in request.headers
     app["browsers"].add(conn)
     bridge.listeners.add(conn.send)
     await conn.send({"type": "gateway", **bridge.status()})
@@ -649,6 +655,8 @@ async def browser_ws(request):
         routes_claude_live.on_disconnect(conn)
         bridge.listeners.discard(conn.send)
         await bridge.unwatch(conn.send)
+        for link in list(conn.links.values()):
+            await link.close()
     return ws
 
 
@@ -658,6 +666,8 @@ async def _handle_browser(conn: BrowserConn, data: dict):
     nonce = data.get("nonce")
     if isinstance(op, str) and op.startswith("cc."):
         await routes_claude_live.handle_ws(conn, data)
+        return
+    if await servers.relay_op(conn, data):
         return
     profile = data.get("profile")
     sid = data.get("session_id")
@@ -802,10 +812,15 @@ def _activity_signature(store: HermesStore):
     return tuple(sig)
 
 
-async def _broadcast(app, msg):
+async def _broadcast(app, msg, own=False):
+    """own: only for the owner's own clients, not for a server that added this one."""
+    hub = app["servers"]
     for conn in list(app["browsers"]):
+        if own and conn.server:
+            continue
         try:
-            await conn.send(msg)
+            whole = not own and not conn.server and hub.remotes and msg.get("type") == "owner_input"
+            await conn.send(hub.owner(msg) if whole else msg)
         except ConnectionError:
             pass
 
@@ -885,7 +900,7 @@ async def on_cleanup(app):
 def make_app(port: int | None = None) -> web.Application:
     mimetypes.add_type("text/javascript", ".js")
     mimetypes.add_type("application/manifest+json", ".webmanifest")
-    app = web.Application(middlewares=[guard, auth.gate, static_cache], client_max_size=32 * 1024 * 1024)
+    app = web.Application(middlewares=[guard, auth.gate, static_cache, servers.middleware], client_max_size=32 * 1024 * 1024)
     app["port"] = port or config.PORT
     app["store"] = HermesStore()
     app["bridge"] = GatewayBridge()
@@ -937,6 +952,9 @@ def make_app(port: int | None = None) -> web.Application:
     routes_settings.register(app)
     live.register(app)
     followup.register(app)
+    news.register(app)
+    pictures.register(app)
+    servers.register(app)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     return app

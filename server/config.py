@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 API_VERSION = 1
 APP_ID = "hermes-agent-manager"
 

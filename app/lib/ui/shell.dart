@@ -325,7 +325,8 @@ class _TopBar extends StatelessWidget {
       for (final a in app.agents)
         () {
           final c = app.chatApp(a.id);
-          final online = up && app.hermesConnected && app.online && (c.isEmpty || c['state'] == 'connected');
+          final online =
+              (a.server != null || up) && app.agentUp(a.id) && app.online && (c.isEmpty || c['state'] == 'connected');
           final busy = app.busy(a);
           return _Pill(
             onTap: () => context.go('chats/${enc(a.id)}'),

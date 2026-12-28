@@ -1,7 +1,7 @@
 // Home: talk to an agent in one tap, see who is busy, jump anywhere. `renderLive` is the Live page: the same
 // call list on its own, reached from the main navigation.
 import { el, icon, clear, ago, avatarFor, platformLabel, api, app } from '../util.js';
-import { state, on } from '../app.js';
+import { state, on, hermesUp } from '../app.js';
 import { talkButton, NEEDS_HTTPS } from '../talk.js';
 import { liveCallSupported } from '../live_call.js';
 
@@ -13,7 +13,7 @@ let unsubs = [], timer = null, draw = null, recent = null;
 export function leave() { unsubs.forEach(u => u()); unsubs = []; clearInterval(timer); draw = null; }
 
 function agentState(a) {
-  if (!state.gatewayConnected) return ['amber', 'Hermes is not connected'];
+  if (!hermesUp(a.id)) return ['amber', a.server ? `${a.server.name} is not connected` : 'Hermes is not connected'];
   if (state.status?.watches?.[`${a.id}:${a.chat?.id}`]?.running || recent?.find(s => s.profile === a.id && s.chat_pinned)?.turn_running) return ['accent pulse', 'Working'];
   const conn = state.status?.gateway?.chat?.[a.id];
   if (conn && conn.state !== 'connected') return ['amber', `${platformLabel(conn.platform)} ${conn.state || 'offline'}`];

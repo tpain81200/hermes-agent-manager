@@ -5,7 +5,7 @@
 //
 // The call never answers a card: while an approval, a question or an owner-input request is open, the microphone is
 // ignored and the card is shown to be tapped.
-import { el, icon, clear, toast, storage, api } from './util.js';
+import { el, icon, clear, toast, storage, api, avatarFor } from './util.js';
 import { on, live, state } from './app.js';
 import { askForNotices, noticesWanted } from './notices.js';
 import { autoPlayer } from './voice.js';
@@ -456,7 +456,7 @@ export class LiveCall {
     this.modeBtn = el('button', { class: 'lc-mode', type: 'button', title: 'Push to talk is for noisy places' });
     this.modeBtn.addEventListener('click', () => this.setPtt(!this.ptt));
     this.root = el('div', { class: 'live-call', role: 'dialog', 'aria-modal': 'true', 'aria-label': `Live call with ${this.label}` },
-      el('div', { class: 'lc-head' }, el('strong', { text: this.label }), this.timeEl, this.modeBtn),
+      el('div', { class: 'lc-head' }, avatarFor(this.view.profile, this.label, 'sm'), el('strong', { text: this.label }), this.timeEl, this.modeBtn),
       el('div', { class: 'lc-mid' }, this.orb, this.stateEl, this.detailEl, el('div', { class: 'lc-cards' }, this.ownerHost, this.cards), el('div', { class: 'lc-captions' }, this.captionYou, this.captionAgent, this.noteEl)),
       el('div', { class: 'lc-foot' }, this.muteBtn, this.holdBtn, this.endBtn));
     this.root.dataset.state = 'connecting';

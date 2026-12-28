@@ -22,7 +22,17 @@ int? asInt(Object? v) => v is num ? v.toInt() : null;
 DateTime? asTime(Object? v) => v is num && v > 0 ? DateTime.fromMillisecondsSinceEpoch((v * 1000).round()) : null;
 
 class Agent {
-  Agent({required this.id, required this.label, this.chatId, this.chatSource, this.chatTitle, this.chat = const {}});
+  Agent({
+    required this.id,
+    required this.label,
+    this.chatId,
+    this.chatSource,
+    this.chatTitle,
+    this.chat = const {},
+    this.picture = '',
+    this.server,
+    this.up = true,
+  });
   factory Agent.from(Json j) {
     final chat = asMap(j['chat']);
     final id = asText(j['id']);
@@ -33,6 +43,9 @@ class Agent {
       chatSource: chat['source'] as String?,
       chatTitle: chat['title'] as String?,
       chat: chat,
+      picture: asText(j['picture']),
+      server: j['server'] is Map ? asText(asMap(j['server'])['name']) : null,
+      up: j['up'] != false,
     );
   }
 
@@ -45,6 +58,13 @@ class Agent {
   final String? chatSource;
   final String? chatTitle;
   final Json chat;
+
+  /// Changes with the agent's own picture; empty when it has none.
+  final String picture;
+
+  /// The name of the added server it is on (server/servers.py), and whether that one can be reached.
+  final String? server;
+  final bool up;
 }
 
 class Bootstrap {

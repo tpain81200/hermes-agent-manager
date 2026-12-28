@@ -1,10 +1,11 @@
 // Settings. "This browser" is kept in the browser; everything else is saved on the server (server/routes_settings.py).
-import { el, icon, clear, api, storage, ago, debounce, toast, avatarFor } from '../util.js';
+import { el, icon, clear, api, storage, ago, debounce, toast, avatarFor, pictureOf } from '../util.js';
 import { confirmDialog } from '../ui.js';
 import { state, setTheme, renderTop, refreshBoot } from '../app.js';
 import { autoplayEnabled, setAutoplayEnabled } from '../voice.js';
 import { livePrefs } from '../live_call.js';
 import { noticeState, setNoticesWanted } from '../notices.js';
+import { serversPart } from './servers.js';
 
 export const hasList = false;
 export const hasDetail = () => true;
@@ -48,7 +49,7 @@ export async function renderMain(main) {
     catch (e) { toast(e.message, 'err'); if (redraw) draw(); return false; }
   };
   draw();
-  clear(scroll).append(serverPart, accountPart(), browserPart(), connectionPart());
+  clear(scroll).append(serverPart, serversPart(row, button, message, section), accountPart(), browserPart(), connectionPart());
 }
 
 const textField = (label, value, placeholder, onSave) => {
@@ -190,6 +191,27 @@ function stylePicker(s, profile, cur, set) {
   const box = el('div', { class: 'set-own', hidden: cur.style !== 'custom' }, own, button('Save', () => send('custom', own.value)));
   return [select('Speaking style', s.options.styles.map(x => [x.id, x.label]), cur.style, (v) => { box.hidden = v !== 'custom'; if (v === 'custom') own.focus(); else send(v); }), box];
 }
+/** Cut square and drawn again in the browser: a small file, without the place and camera details of a photo. */
+async function squarePicture(file) {
+  let img;
+  try { img = await createImageBitmap(file); } catch { throw new Error('This file is not a picture the browser can open.'); }
+  const side = Math.min(img.width, img.height), size = Math.min(512, side), c = el('canvas');
+  c.width = c.height = size;
+  c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+  return c.toDataURL('image/png').split(',')[1];
+}
+function pictureRow(id, redraw) {
+  const note = message(), pick = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', hidden: true, 'aria-label': `Picture of ${id}` });
+  const send = async (path, body) => { await api(path, { body: { profile: id, ...body } }); await refreshBoot(); redraw(); };
+  pick.addEventListener('change', async () => {
+    if (!pick.files[0]) return;
+    note.say('Saving…');
+    try { await send('/api/agents/picture', { data_b64: await squarePicture(pick.files[0]) }); } catch (e) { note.say(e.message, 'err'); }
+    pick.value = '';
+  });
+  return row('Picture', 'Shown wherever this agent appears, for everyone who uses this server.', pick, button(pictureOf(id) ? 'Change picture' : 'Choose a picture', () => pick.click()),
+    pictureOf(id) ? button('Remove', () => send('/api/agents/picture/remove', {}).catch((e) => note.say(e.message, 'err'))) : null, note);
+}
 function agentsPart(s, save, set) {
   const ids = Object.keys(s.agents);
   const move = (id, by) => { const o = [...ids], i = o.indexOf(id); o.splice(i, 1); o.splice(i + by, 0, id); return save({ order: o }).then(refreshBoot); };
@@ -197,8 +219,9 @@ function agentsPart(s, save, set) {
     const a = s.agents[id], patch = (p) => save({ agents: { [id]: p } }), note = message();
     const open = storage.get(`settings.agent.${id}`, false);
     const d = el('details', { class: 'card set-agent', open: open || null },
-      el('summary', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } }, avatarFor(id, a.label, 'sm'), el('b', { text: a.label }), el('span', { class: 'faint mono', style: { fontSize: '11.5px' }, text: id }), a.fish_voice || a.piper_voice ? el('span', { class: 'tag', text: 'own voice' }) : null, a.hidden ? el('span', { class: 'tag', text: 'hidden' }) : null, el('span', { class: 'faint', style: { marginLeft: 'auto', fontSize: '12px' }, text: 'Change' })),
+      el('summary', { style: { display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' } }, avatarFor(id, a.label, 'sm'), el('b', { text: a.label }), el('span', { class: 'faint mono', style: { fontSize: '11.5px' }, text: a.server ? a.server.name : id }), a.fish_voice || a.piper_voice ? el('span', { class: 'tag', text: 'own voice' }) : null, a.hidden ? el('span', { class: 'tag', text: 'hidden' }) : null, el('span', { class: 'faint', style: { marginLeft: 'auto', fontSize: '12px' }, text: 'Change' })),
       row('Name', null, ...textField(`Name of ${id}`, a.custom_label, a.label, v => patch({ label: v }))),
+      pictureRow(id, () => set(s)),
       row('Show this agent', 'Hidden agents keep running; they only disappear from Home, Live and Chats.', seg([[false, 'Show'], [true, 'Hide']], a.hidden, v => patch({ hidden: v }))),
       a.chats.length > 1 ? row('Main conversation', 'Where Talk and the first message go.', select('Main conversation', [['auto', 'Automatic (newest)'], ...a.chats.map(c => [c.key, `${s.options.platforms[c.platform] || c.platform}: ${c.title}`])], a.chat, v => patch({ chat: v }))) : null,
       row('Own Fish Audio voice', `${a.fish_voice ? `Chosen: ${a.fish_voice}.` : 'Now the default voice.'} Used for this agent everywhere: Live calls and voice notes in chat apps.`, ...fishPicker(s, a.fish_voice, v => patch({ fish_voice: v }), 'Default voice')),

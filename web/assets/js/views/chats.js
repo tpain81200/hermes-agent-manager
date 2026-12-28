@@ -5,7 +5,7 @@ import { renderMarkdown } from '../md.js';
 import { confirmDialog, promptDialog } from '../ui.js';
 import { VoiceRecorder, voiceNote, voiceSupported, voiceUnsupportedReason, unquoteTranscript, VOICE_MARKER, VOICE_MARKER_RE, autoPlayer } from '../voice.js';
 import { registerDropTarget } from '../dropzone.js';
-import { state, go, live, on, setPref, refreshBoot } from '../app.js';
+import { state, go, live, on, setPref, refreshBoot, hermesUp } from '../app.js';
 import { mountFor as mountOwnerInput } from '../owner_input.js';
 import { LiveCall, liveCallSupported, liveCallActive } from '../live_call.js';
 import { talkButton } from '../talk.js';
@@ -215,7 +215,7 @@ function liveAgents(body, q, sel, liveRows, kids) {
     for (const { a, row } of rowsFor) {
       const sig = a.chat;
       const gw = state.status?.gateway?.chat?.[a.id];
-      const online = state.gatewayConnected && (!gw || gw.state === 'connected');
+      const online = hermesUp(a.id) && (!gw || gw.state === 'connected');
       const busy = agentBusy(a, row);
       const selected = sel === `${a.id}:${sig?.id}` || sel === `${a.id}:`;
       const last = row?.last_at || sig?.last_activity_at || sig?.started_at;
@@ -572,7 +572,10 @@ class ChatView {
     if (m.ended_at) return `This session ended${m.end_reason ? ` (${m.end_reason.replace(/_/g, ' ')})` : ''}. It’s read-only.`;
     if (!m.can_send) return `${platformLabel(m.source)}${m.chat_platform ? ' group' : ''} sessions are read-only here.`;
     if (m.chat_platform && !m.routed && !this.allowDetachedSend) return 'detached';
-    if (!state.gatewayConnected) return 'The bridge to the Hermes gateway is reconnecting…';
+    if (!hermesUp(this.profile)) {
+      const far = state.boot?.profiles?.find(p => p.id === this.profile)?.server;
+      return far ? `${far.name} is not connected right now.` : 'The bridge to the Hermes gateway is reconnecting…';
+    }
     if (this.watch?.error) return `The gateway refused to attach: ${this.watch.error.message || this.watch.error.reason}`;
     if (!this.watch?.attached) return 'Attaching to the live conversation…';
     return null;

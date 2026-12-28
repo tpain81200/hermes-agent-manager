@@ -17,6 +17,9 @@ abstract interface class Wire {
   int? get closeCode;
   void send(String text);
   Future<void> close();
+
+  /// Fewer signs of life, to save battery.
+  set calm(bool on);
 }
 
 class _IoWire implements Wire {
@@ -30,14 +33,15 @@ class _IoWire implements Wire {
   void send(String text) => _ws.add(text);
   @override
   Future<void> close() => _ws.close();
+  @override
+  set calm(bool on) => _ws.pingInterval = on ? const Duration(minutes: 4) : const Duration(seconds: 20);
 }
 
 typedef Connect = Future<Wire> Function(Uri url, Map<String, String> headers);
 
 Future<Wire> connectWire(Uri url, Map<String, String> headers) async {
   final ws = await WebSocket.connect('$url', headers: headers).timeout(const Duration(seconds: 15));
-  ws.pingInterval = const Duration(seconds: 20);
-  return _IoWire(ws);
+  return _IoWire(ws)..calm = false;
 }
 
 class LiveSocket {
@@ -63,6 +67,14 @@ class LiveSocket {
   Stream<Json> get messages => _messages.stream;
 
   void start() => unawaited(_open());
+
+  /// The app is not on the screen: less traffic, and longer pauses between attempts while the server is away.
+  set calm(bool on) {
+    _calm = on;
+    _wire?.calm = on;
+  }
+
+  bool _calm = false;
 
   /// Try again now, for example when the app comes back to the front.
   void nudge() {
@@ -90,6 +102,7 @@ class LiveSocket {
       return;
     }
     _wire = wire;
+    if (_calm) wire.calm = true;
     wire.incoming.listen(_receive, onDone: () => _lost(wire), onError: (_) => _lost(wire), cancelOnError: true);
     connected.value = true;
   }
@@ -136,7 +149,8 @@ class LiveSocket {
   void _again() {
     if (_closed) return;
     _retry?.cancel();
-    final wait = math.min(15000, 500 * math.pow(2, math.min(_failures++, 5)).toInt());
+    final most = _calm && _failures > 8 ? 180000 : 15000;
+    final wait = math.min(most, 500 * math.pow(2, math.min(_failures++, 9)).toInt());
     _retry = Timer(Duration(milliseconds: wait), _open);
   }
 

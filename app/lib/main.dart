@@ -49,10 +49,11 @@ class _ManagerAppState extends State<ManagerApp> {
   @override
   void initState() {
     super.initState();
-    _life = AppLifecycleListener(onResume: widget.app.resumed);
+    _life = AppLifecycleListener(onResume: widget.app.resumed, onHide: widget.app.away, onDetach: widget.app.away);
     widget.app
       ..addListener(_onApp)
-      ..onNotice = _onNotice;
+      ..onNotice = _onNotice
+      ..onNews = _onNews;
     Native.listen(_fromSystem);
   }
 
@@ -65,9 +66,24 @@ class _ManagerAppState extends State<ManagerApp> {
   Future<void> _onNotice(Json n) async {
     final app = widget.app, profile = asText(n['profile']), sid = asText(n['session_id']);
     final main = app.agent(profile)?.chatId == sid;
-    final page = 'chats/${enc(profile)}${main || sid.isEmpty ? '' : '/${enc(sid)}'}';
-    final looking = WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
-    if (looking != AppLifecycleState.resumed && await Native.notify(asText(n['title']), asText(n['text']), page))
+    await _show(n, 'chats/${enc(profile)}${main || sid.isEmpty ? '' : '/${enc(sid)}'}');
+  }
+
+  /// A new message, a question or a finished job.
+  Future<void> _onNews(Json n) async {
+    final app = widget.app, profile = asText(n['profile']), sid = asText(n['session_id']);
+    if (_looking && sid.isNotEmpty && app.isOpen(profile, sid)) return; // it is on the screen
+    final main = sid.isNotEmpty && app.agent(profile)?.chatId == sid;
+    await _show(n, main ? 'chats/${enc(profile)}' : asText(n['page']));
+  }
+
+  bool get _looking =>
+      (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed;
+
+  Future<void> _show(Json n, String page) async {
+    final picture = widget.app.picture(asText(n['profile']));
+    if (!_looking &&
+        await Native.notify(asText(n['title']), asText(n['text']), page, tag: asText(n['tag']), picture: picture))
       return;
     final text = [asText(n['title']), asText(n['text'])].where((s) => s.isNotEmpty).join('\n');
     toast(text, 'ok', () {
@@ -100,7 +116,8 @@ class _ManagerAppState extends State<ManagerApp> {
   void dispose() {
     widget.app
       ..removeListener(_onApp)
-      ..onNotice = null;
+      ..onNotice = null
+      ..onNews = null;
     _life.dispose();
     _player.dispose();
     super.dispose();

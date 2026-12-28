@@ -60,9 +60,17 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
       n.body = text
       n.sound = .default
       n.userInfo = ["page": a["page"] as? String ?? ""]
-      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: n, trigger: nil)) { e in
+      if let d = (a["picture"] as? FlutterStandardTypedData)?.data {
+        let f = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        if (try? d.write(to: f)) != nil, let x = try? UNNotificationAttachment(identifier: "", url: f) { n.attachments = [x] }
+      }
+      let tag = a["tag"] as? String ?? UUID().uuidString
+      UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: tag, content: n, trigger: nil)) { e in
         DispatchQueue.main.async { result(e == nil) }
       }
+    case "allow":
+      UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+      result(nil)
     case "wait":
       // iOS gives an app about half a minute after it leaves the screen. Longer needs Apple's push service.
       UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }

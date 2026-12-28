@@ -176,6 +176,7 @@ async def main():
     proc = subprocess.Popen([chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", f"--remote-debugging-port={dport}",
                              f"--user-data-dir={TMP / 'chrome'}", "--autoplay-policy=document-user-activation-required", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    demo = subprocess.Popen([sys.executable, str(ROOT / "tests" / "demo_server.py"), str(port + 1)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     try:
         async with aiohttp.ClientSession() as s:
             for _ in range(60):
@@ -306,6 +307,51 @@ async def main():
             await shot("chats")
             await talk(".agent-card [data-talk=default]", "new_1", "Chat list (the same conversation again)")
 
+            # ---- a picture for an agent, and a second server
+            await js("location.hash = '#/settings'")
+            await until("!!document.querySelector('[aria-label=\"Picture of helper\"]')")
+            await js("""(async () => {
+                const c = document.createElement('canvas'); c.width = 900; c.height = 600; const g = c.getContext('2d'); g.fillStyle = '#2a7'; g.fillRect(0, 0, 900, 600); g.fillStyle = '#fd5'; g.fillRect(300, 150, 300, 300);
+                const t = new DataTransfer(); t.items.add(new File([await new Promise(r => c.toBlob(r, 'image/jpeg'))], 'me.jpg', { type: 'image/jpeg' }));
+                const i = document.querySelector('[aria-label="Picture of helper"]'); i.files = t.files; i.dispatchEvent(new Event('change')); })()""")
+            ok(await until("[...document.querySelectorAll('.set-agent .avatar img')].some(i => i.naturalWidth === 512 && i.naturalHeight === 512)"), "a picture is cut square, stored and shown")
+            code = (await asyncio.to_thread(demo.stdout.readline)).split()[-1]
+            far = f"http://127.0.0.1:{port + 1}"
+            async with s.post(far + "/api/setup", json={"code": code, "password": PW}, headers={"Origin": far, "X-HAM-Request": "1"}) as r:
+                ok(r.status == 200, "a second server is set up")
+            press = "[...document.querySelectorAll('#servers button')].find(b => b.textContent === '%s').click()"
+            await type_in("#servers [aria-label='Address of the other server']", far)
+            await js(press % "Connect")
+            ok(await until("!!document.querySelector('#servers [aria-label=Password]')"), "it can be added in Settings: first the address, then its password")
+            await js("document.querySelector('#servers [aria-label=Name]').value = ''")
+            await type_in("#servers [aria-label=Name]", "Cabin")
+            await type_in("#servers [aria-label=Password]", PW)
+            await js(press % "Add")
+            ok(await until("/Cabin/.test(document.querySelector('#servers [data-server]')?.textContent) && /connected · 3 agents/.test(document.querySelector('#servers [data-server]').textContent)", 15), "and is listed as connected")
+            await js("document.getElementById('servers').scrollIntoView()")
+            await shot("servers")
+            await js("location.hash = '#/home'")
+            ok(await until("document.querySelectorAll('.talk-hero .talk-btn').length === 5"), "Home shows the agents of both servers")
+            ok(await until("!!document.querySelector('.talk-hero .avatar img')"), "with the picture")
+            await shot("home-two-servers")
+            await click(".talk-hero a.who[href*='~nova']")
+            ok(await until("/~nova/.test(location.hash) && /practise Spanish/.test(document.querySelector('.thread')?.textContent)"), "a conversation of the other server opens")
+            ok(await until("!!document.querySelector('.composer textarea') && !document.querySelector('.composer textarea').disabled"), "and can be written to")
+            await type_in(".composer textarea", "Hello over there")
+            await cmd("Input.dispatchKeyEvent", type="keyDown", key="Enter", code="Enter", windowsVirtualKeyCode=13, text="\r")
+            await cmd("Input.dispatchKeyEvent", type="keyUp", key="Enter", code="Enter", windowsVirtualKeyCode=13)
+            ok(await until("/Hello over there/.test(document.querySelector('.thread').textContent) && /Basil and mint/.test(document.querySelector('.thread').textContent)", 15), "and answers")
+            await shot("chat-other-server")
+            for route in ("cron", "caps", "manage"):
+                await js(f"location.hash = '#/{route}'")
+                ok(await until("/Nova/.test(document.getElementById('listcol').textContent + document.getElementById('main').textContent)"), f"#/{route} includes the other server")
+            demo.kill()
+            demo.wait()
+            await js("location.hash = '#/home'")
+            ok(await until("/Cabin is not connected/.test(document.querySelector('.talk-hero')?.textContent)", 15), "when it is switched off, Home says so")
+            await js("location.hash = '#/chats/helper'")
+            ok(await until("!!document.querySelector('.composer textarea') && !document.querySelector('.composer textarea').disabled"), "and our own agents go on")
+
             # ---- phone
             await size(390, 844)
             await js("location.hash = '#/home'")
@@ -344,6 +390,7 @@ async def main():
             ok(await js("window.__violations.length") == 0, "nothing blocked by the content security policy")
             task.cancel()
     finally:
+        demo.kill()
         proc.terminate()
         await r2.cleanup()
         await r1.cleanup()

@@ -56,7 +56,7 @@ class TalkButton extends StatelessWidget {
 }
 
 (String, String) _agentState(AppState app, Agent a) {
-  if (!app.hermesConnected) return ('amber', 'Hermes is not connected');
+  if (!app.agentUp(a.id)) return ('amber', '${a.server ?? 'Hermes'} is not connected');
   if (app.busy(a)) return ('accent pulse', 'Working');
   final c = app.chatApp(a.id);
   if (c.isNotEmpty && c['state'] != 'connected') {

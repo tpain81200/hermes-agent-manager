@@ -45,8 +45,8 @@ the repository to use it.
   have it here, so there it is off by default and a tap on the circle interrupts. With headphones you can turn it on.
 - The screen stays on during a call. In the background a call only goes on with the setting *show it in the car* (Android, iOS).
 - After hanging up, Android keeps a small notification until the agent is done, then tells you. iOS allows about half a minute after leaving
-  the app; anything later is shown when you open it again. Linux uses `notify-send`; macOS and Windows show it inside the app only.
-  No push service and no account are involved.
+  the app; anything later is shown when you open it again. Linux uses `notify-send`; Windows shows it inside the app only.
+  No push service and no account are involved. Notifications about new messages and their limits: [`docs/INSTALL.md`](../docs/INSTALL.md).
 - Some browsers record voice notes as WebM, which this app cannot play. The words are shown.
 
 ## Code

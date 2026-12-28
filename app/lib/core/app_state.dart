@@ -72,6 +72,9 @@ class AppState extends ChangeNotifier {
   /// "The agent is done" after a call. Set by the page that can show it.
   void Function(Json notice)? onNotice;
 
+  /// New messages, questions and finished jobs, on all servers. Set by the page that can show them.
+  void Function(Json news)? onNews;
+
   Api get api => _api!;
   LiveSocket get socket => _socket!;
   bool get online => _socket?.connected.value ?? false;
@@ -81,6 +84,41 @@ class AppState extends ChangeNotifier {
   bool? _hermes;
   bool get canWrite => boot?.allowWrites ?? false;
   List<Agent> get profiles => boot?.profiles ?? const [];
+  Agent? _profile(String id) => profiles.where((p) => p.id == id).firstOrNull;
+
+  /// Can messages reach this agent right now? One on an added server has its own answer.
+  bool agentUp(String id) {
+    final a = _profile(id);
+    return a?.server == null ? hermesConnected : a!.up;
+  }
+
+  /// The added servers, as Settings shows them.
+  List<Json> get servers => _servers ?? asMaps(boot?.raw['servers']);
+  List<Json>? _servers;
+
+  final _pictures = <String, Uint8List?>{};
+  String pictureVersion(String profile) => _profile(profile)?.picture ?? '';
+
+  /// The agent's own picture. Null when it has none, or while it is being fetched.
+  Uint8List? picture(String profile) {
+    final v = pictureVersion(profile), key = '$profile:$v';
+    if (v.isEmpty || _pictures.containsKey(key)) return v.isEmpty ? null : _pictures[key];
+    _pictures[key] = null;
+    unawaited(_loadPicture(key, profile, v));
+    return null;
+  }
+
+  Future<void> _loadPicture(String key, String profile, String v) async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      _pictures[key] = await api.bytes('/api/agents/picture', {'profile': profile, 'v': v});
+      if (identical(api, _api)) notifyListeners();
+    } on ApiException {
+      Timer(const Duration(minutes: 1), () => _pictures.remove(key)); // its server is away: again later
+    }
+  }
+
   int indexOf(String profile) => math.max(0, profiles.indexWhere((p) => p.id == profile));
   List<Agent> get agents => boot?.agents ?? const [];
 
@@ -100,8 +138,17 @@ class AppState extends ChangeNotifier {
   Json chatApp(String profile) => asMap(asMap(gateway['chat'])[profile]);
   bool isChatApp(String source) => boot?.platforms.containsKey(source) ?? false;
   static const _own = {
-    'cli': 'CLI', 'tui': 'TUI', 'gui': 'App', 'local': 'App', 'oneshot': 'One-shot', 'cron': 'Cron',
-    'subagent': 'Sub-agent', 'webapp': 'App', 'tool': 'Tool', 'acp': 'Editor', 'desktop': 'Desktop',
+    'cli': 'CLI',
+    'tui': 'TUI',
+    'gui': 'App',
+    'local': 'App',
+    'oneshot': 'One-shot',
+    'cron': 'Cron',
+    'subagent': 'Sub-agent',
+    'webapp': 'App',
+    'tool': 'Tool',
+    'acp': 'Editor',
+    'desktop': 'Desktop',
     'kanban': 'Kanban', 'webhook': 'Webhook', 'a2a': 'Agent', //
   };
   String platformLabel(String source) =>
@@ -204,12 +251,13 @@ class AppState extends ChangeNotifier {
     socket.connected.addListener(_onConnection);
     _sub = socket.messages.listen(_onMessage);
     socket.start();
-    _poll = Timer.periodic(const Duration(seconds: 30), (_) => unawaited(refresh()));
-    _statusPoll = Timer.periodic(const Duration(seconds: 10), (_) => unawaited(loadStatus()));
+    _poll = Timer.periodic(const Duration(seconds: 30), (_) => _away ? null : unawaited(refresh()));
+    _statusPoll = Timer.periodic(const Duration(seconds: 10), (_) => _away ? null : unawaited(loadStatus()));
     if (prefs.get<num>('live.lastNotice', 0) == 0)
       prefs.set('live.lastNotice', DateTime.now().millisecondsSinceEpoch / 1000);
     notifyListeners();
     unawaited(refresh());
+    applyNews();
     unawaited(loadMarks());
     unawaited(_loadClaude());
   }
@@ -269,6 +317,10 @@ class AppState extends ChangeNotifier {
   Future<void> _drop(String? why) async {
     if (phase != Phase.signedIn) return;
     _waited(null);
+    unawaited(Native.stay(false));
+    _pictures.clear();
+    _servers = null;
+    prefs.set('news.last', 0); // another server has another clock
     phase = Phase.signedOut;
     notice = why;
     _poll?.cancel();
@@ -383,6 +435,7 @@ class AppState extends ChangeNotifier {
       final b = Bootstrap.from(await api.get('/api/bootstrap'));
       if (!identical(api, _api) || phase != Phase.signedIn) return;
       boot = b;
+      _servers = null;
       _hermes = b.bridgeConnected;
       fmt.setZone(b.timezone);
       error = null;
@@ -438,6 +491,7 @@ class AppState extends ChangeNotifier {
     if (online) {
       unawaited(refresh());
       unawaited(catchUpNotices());
+      unawaited(_catchUpNews());
       for (final sid in _ccWatched) {
         cc('cc.attach', {'sid': sid}).then((r) => ccAttached.value = (sid, asMap(r['state']))).ignore();
       }
@@ -461,12 +515,58 @@ class AppState extends ChangeNotifier {
         notifyListeners();
       case 'notice':
         _notice(asMap(m['notice']));
+      case 'news':
+        _news(asMap(m['notice']));
+      case 'servers':
+        _servers = asMaps(m['servers']);
+        notifyListeners();
       case 'sessions_changed':
         _sessionsSoon?.cancel();
         _sessionsSoon = Timer(const Duration(milliseconds: 400), () => unawaited(loadSessions()));
       case 'owner_input':
         _setOwner(m);
     }
+  }
+
+  // ------------------------------------------------------------------------------------------ notifications
+
+  /// Asks for permission and stays connected, or stops that, as the settings say.
+  void applyNews() {
+    if (phase != Phase.signedIn) return;
+    if (prefs.news) unawaited(Native.allow());
+    unawaited(Native.stay(prefs.news && prefs.background));
+  }
+
+  /// Is this conversation open in the app?
+  bool isOpen(String profile, String sessionId) => _chats.containsKey('$profile:$sessionId');
+
+  void _news(Json n) {
+    final at = n['at'] as num? ?? 0;
+    if (at <= prefs.get<num>('news.last', 0)) return;
+    prefs.set('news.last', at);
+    if (prefs.news) onNews?.call(n);
+  }
+
+  /// What happened without a connection. Told only when the app is not on the screen: the lists show it anyway.
+  Future<void> _catchUpNews() async {
+    try {
+      final last = prefs.get<num>('news.last', 0), j = await api.get('/api/news', {'after': '$last'});
+      final all = asMaps(j['news']);
+      if (last > 0 && _away) return all.skip(math.max(0, all.length - 5)).forEach(_news);
+      final now = j['now'];
+      if (now is num) prefs.set('news.last', now);
+    } on ApiException {
+      // Older server.
+    }
+  }
+
+  bool _away = false;
+
+  /// A phone app that is not on the screen only listens.
+  void away() {
+    if (!Native.phone || phase != Phase.signedIn) return;
+    _away = true;
+    _socket?.calm = true;
   }
 
   final _waiting = <String>{};
@@ -504,7 +604,9 @@ class AppState extends ChangeNotifier {
 
   /// The app came back to the front.
   void resumed() {
+    _away = false;
     if (phase != Phase.signedIn) return;
+    _socket?.calm = false;
     _socket?.nudge();
     unawaited(refresh());
   }
@@ -521,7 +623,8 @@ class AppState extends ChangeNotifier {
     }
     final c = ChatController(api, socket, profile, sessionId)
       ..platformLabel = platformLabel
-      ..hermesUp = (() => hermesConnected)
+      ..hermesUp = (() => agentUp(profile))
+      ..server = (() => _profile(profile)?.server)
       ..follow();
     _chats[key] = (chat: c, users: 1);
     return c;

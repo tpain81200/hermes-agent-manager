@@ -251,12 +251,15 @@ class _LiveCallPageState extends State<LiveCallPage> with SingleTickerProviderSt
                             padding: const EdgeInsets.fromLTRB(16, 18, 16, 4),
                             child: Row(
                               mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.baseline,
-                              textBaseline: TextBaseline.alphabetic,
                               children: [
-                                Text(
-                                  app.labelOf(widget.profile),
-                                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                                AgentAvatar(widget.profile, sm: true),
+                                const SizedBox(width: 10),
+                                Flexible(
+                                  child: Text(
+                                    app.labelOf(widget.profile),
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                                  ),
                                 ),
                                 const SizedBox(width: 10),
                                 Text(
@@ -453,7 +456,10 @@ class OrbPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final busy = const {
-      CallState.thinking, CallState.working, CallState.transcribing, CallState.reconnecting, //
+      CallState.thinking,
+      CallState.working,
+      CallState.transcribing,
+      CallState.reconnecting, //
     }.contains(state);
     final color = switch (state) {
       CallState.listening || CallState.hearing => pal.green,

@@ -452,7 +452,10 @@ String initials(String label) {
 }
 
 class Avatar extends StatelessWidget {
-  const Avatar(this.index, this.label, {super.key, this.sm = false, this.dot, this.text});
+  const Avatar(this.index, this.label, {super.key, this.sm = false, this.dot, this.text, this.picture});
+
+  /// The agent's own picture, instead of its initials.
+  final Uint8List? picture;
 
   /// The agent's place in the list: a steady colour per agent.
   final int index;
@@ -493,6 +496,18 @@ class Avatar extends StatelessWidget {
                 style: TextStyle(fontSize: sm ? 11 : 13, fontWeight: FontWeight.w700, color: p.avInk, height: 1),
               ),
             ),
+            if (picture != null)
+              Positioned.fill(
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(sm ? 8 : 10),
+                  child: Image.memory(
+                    picture!,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, _, _) => const SizedBox(),
+                  ),
+                ),
+              ),
             if (dot != null)
               Positioned(
                 right: -2,

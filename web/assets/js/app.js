@@ -30,6 +30,12 @@ const bus = new EventTarget();
 export function on(type, fn) { const h = (e) => fn(e.detail); bus.addEventListener(type, h); return () => bus.removeEventListener(type, h); }
 export function emit(type, detail) { bus.dispatchEvent(new CustomEvent(type, { detail })); }
 
+/** Can messages reach this agent right now? An agent of another server has its own answer. */
+export function hermesUp(id) {
+  const a = state.boot?.profiles?.find(p => p.id === id);
+  return a?.server ? a.up : state.gatewayConnected;
+}
+
 // ------------------------------------------------------------------ live socket
 class Live {
   constructor() {
@@ -187,7 +193,7 @@ export function renderTop() {
   if (oiPill) pills.append(oiPill);
   for (const a of state.boot?.agents || []) {
     const sig = gw?.chat?.[a.id];
-    const online = gwUp && state.gatewayConnected && (!sig || sig.state === 'connected');
+    const online = (a.server || gwUp) && hermesUp(a.id) && (!sig || sig.state === 'connected');
     const watch = st?.watches?.[`${a.id}:${a.chat?.id}`];
     const busy = watch?.running;
     const p = el('button', { class: 'pill', type: 'button', title: `${a.label}: ${online ? 'online' : 'offline'}${sig ? ` · ${platformLabel(sig.platform)} ${sig.state} ${sig.at}` : ''}` },

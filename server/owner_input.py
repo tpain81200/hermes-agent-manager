@@ -450,7 +450,7 @@ async def api_respond(request):
     if request.content_length is not None and request.content_length > MAX_LINE:
         return web.json_response({"error": "request too large"}, status=413)
     try:
-        raw = await request.content.read(MAX_LINE + 1)
+        raw = request["body"] if "body" in request else await request.content.read(MAX_LINE + 1)  # servers.py may have read it
         if len(raw) > MAX_LINE:
             return web.json_response({"error": "request too large"}, status=413)
         body = json.loads(raw.decode("utf-8"))

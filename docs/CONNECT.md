@@ -32,6 +32,9 @@ The app notices such a page, asks for the code itself, and sends the proxy's coo
 connection from then on. The cookie is kept in the secure storage of the device, belongs to that one server, and is never sent anywhere
 else. When it runs out, the app asks for a new code and you stay signed in.
 
+The same goes for a server you add in Settings, Servers: your own server fills in the page with the code you type. When the cookie runs
+out, that server shows *sign in again*.
+
 This works when the page
 
 - is on the same name as the server, and requests without the cookie get a redirect to it (or the page itself),

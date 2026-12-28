@@ -3,7 +3,8 @@ self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 
 const show = (n) => self.registration.showNotification(n.title, {
-  body: n.text || '', tag: n.id, icon: '/assets/icon-192.png', badge: '/assets/icon-192.png',
+  body: n.text || '', tag: n.id,
+  icon: n.picture ? `/api/agents/picture?profile=${encodeURIComponent(n.profile)}&v=${encodeURIComponent(n.picture)}` : '/assets/icon-192.png', badge: '/assets/icon-192.png',
   data: { hash: `#/chats/${n.profile}/${encodeURIComponent(n.session_id)}` } });
 
 self.addEventListener('push', (e) => e.waitUntil((async () => {

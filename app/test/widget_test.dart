@@ -1,9 +1,13 @@
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/main.dart';
+import 'package:hermes_agent_manager/ui/dialogs.dart';
 import 'package:hermes_agent_manager/ui/kit.dart';
+import 'package:hermes_agent_manager/ui/picture.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_server.dart';
@@ -40,7 +44,19 @@ void main() {
     if (signedIn) await settle(t, () => find.text('Atlas').evaluate().isNotEmpty, 'agents');
   }
 
+  /// Scrolls there first; messages at the top would cover it.
+  Future<void> press(WidgetTester t, Finder f) async {
+    clearToasts();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await t.pump(const Duration(milliseconds: 400));
+    await Scrollable.ensureVisible(t.element(f), alignment: 0.5);
+    await t.pump(const Duration(milliseconds: 100));
+    await t.tap(f);
+    await t.pump();
+  }
+
   Future<void> finish(WidgetTester t) async {
+    clearToasts();
     await t.pumpWidget(const SizedBox());
     await t.runAsync(() async {
       await app.signOut();
@@ -175,7 +191,9 @@ void main() {
     await t.ensureVisible(find.text('Change').first);
     await t.tap(find.text('Change').first);
     await settle(t, () => find.text('Own Fish Audio voice').evaluate().isNotEmpty, 'the agent');
-    final search = find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Search voices or paste an id').last;
+    final search = find
+        .byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == 'Search voices or paste an id')
+        .last;
     await t.ensureVisible(search);
     await t.tap(search);
     await settle(t, () => find.text('Calm narrator').evaluate().isNotEmpty, 'the voices');
@@ -184,6 +202,100 @@ void main() {
     await settle(t, () => find.text('own voice').evaluate().isNotEmpty, 'the choice');
     expect(server.ownVoice.values, ['0' * 32]);
     expect(server.fishVoice, isEmpty);
+    await finish(t);
+  });
+
+  testWidgets('a second server is added with its code and password, and removed', (t) async {
+    await launch(t);
+    app.router.go('settings');
+    final address = find.byKey(const Key('server-address'));
+    await settle(t, () => address.evaluate().isNotEmpty, 'settings');
+    await t.ensureVisible(address);
+    await t.enterText(address, 'cabin.example');
+    await press(t, find.text('Connect'));
+    final code = find.byKey(const Key('server-code')), password = find.byKey(const Key('server-password'));
+    await settle(t, () => code.evaluate().isNotEmpty, 'the code');
+    await t.enterText(code, '1');
+    await press(t, find.text('Continue'));
+    await settle(t, () => find.text('Wrong code.').evaluate().isNotEmpty, 'the refusal');
+    await t.enterText(code, '246810');
+    await press(t, find.text('Continue'));
+    await settle(t, () => password.evaluate().isNotEmpty, 'the password');
+    await t.enterText(password, FakeServer.password);
+    await press(t, find.text('Add'));
+    await settle(t, () => find.textContaining('connected · 1 agent').evaluate().isNotEmpty, 'the server');
+    expect(server.posts['/api/servers/check']!.last, {'url': 'cabin.example'});
+    app.router.go('home');
+    await settle(t, () => find.text('Atlas (Cabin)').evaluate().isNotEmpty, 'its agent');
+    server.farUp = false;
+    server.push({'type': 'settings'});
+    await settle(t, () => find.text('Cabin is not connected').evaluate().isNotEmpty, 'that it is away');
+    expect(app.agentUp('atlas'), isTrue);
+    await finish(t);
+  });
+
+  testWidgets('news: told once, not for the open conversation, and a tap opens the page', (t) async {
+    await launch(t);
+    await settle(t, () => app.prefs.get<num>('news.last', 0) > 0 || app.online, 'the connection');
+    final now = DateTime.now().millisecondsSinceEpoch / 1000 + 5;
+    void tell(num at, String sid, String text) => server.push({
+      'type': 'news',
+      'notice': {
+        'id': 'x$at',
+        'at': at,
+        'kind': 'reply',
+        'profile': 'atlas',
+        'session_id': sid,
+        'title': 'Atlas', //
+        'text': text, 'page': 'chats/atlas/$sid', 'tag': 'atlas:$sid',
+      },
+    });
+    tell(now, 'chat-atlas', 'The first message');
+    await settle(t, () => find.textContaining('The first message').evaluate().isNotEmpty, 'the news');
+    tell(now, 'chat-atlas', 'The same again');
+    await t.tap(find.textContaining('The first message'));
+    await settle(t, () => app.router.view == 'chats' && app.router.part(0) == 'atlas', 'the conversation');
+    await settle(t, () => app.isOpen('atlas', 'chat-atlas'), 'the conversation');
+    tell(now + 1, 'chat-atlas', 'Already on the screen');
+    app.prefs.news = false;
+    tell(now + 2, 'old-1', 'Switched off');
+    await settle(t, () => app.prefs.get<num>('news.last', 0) == now + 2, 'all of them');
+    app.prefs.news = true;
+    tell(now + 3, 'old-1', 'The last message');
+    await settle(t, () => find.textContaining('The last message').evaluate().isNotEmpty, 'the next one');
+    for (final x in ['The same again', 'Already on the screen', 'Switched off']) {
+      expect(find.textContaining(x), findsNothing);
+    }
+    await finish(t);
+  });
+
+  testWidgets('an agent gets a picture, cut square, and loses it again', (t) async {
+    await launch(t);
+    final photo = await t.runAsync(() async {
+      final rec = ui.PictureRecorder();
+      Canvas(rec).drawColor(const Color(0xFF22AA77), BlendMode.src);
+      final img = await rec.endRecording().toImage(900, 600);
+      return (await img.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List();
+    });
+    PictureRow.pick = () async => photo;
+    app.prefs.set('settings.agent.atlas', true);
+    app.router.go('settings');
+    final choose = find.text('Choose a picture');
+    await settle(t, () => choose.evaluate().isNotEmpty, 'the agent');
+    await press(t, choose);
+    await settle(t, () => app.picture('atlas') != null, 'the picture');
+    final size = await t.runAsync(() async {
+      final f = await (await ui.instantiateImageCodec(app.picture('atlas')!)).getNextFrame();
+      return (f.image.width, f.image.height);
+    });
+    expect(size, (512, 512));
+    expect(find.byType(Image), findsWidgets);
+    await press(t, find.text('Remove').last);
+    await settle(t, () => choose.evaluate().isNotEmpty, 'its removal');
+    expect(app.picture('atlas'), isNull);
+    PictureRow.pick = () async => Uint8List.fromList([1, 2, 3]);
+    await press(t, choose);
+    await settle(t, () => find.textContaining('not a picture').evaluate().isNotEmpty, 'the refusal');
     await finish(t);
   });
 

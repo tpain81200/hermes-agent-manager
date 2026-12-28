@@ -56,6 +56,32 @@ Your own app icon: put `icon.svg`, `icon-192.png` and `icon-512.png` in `icons/`
   restart. `./ham voice` shows what each agent uses; `./ham voice restore` goes back to what Hermes had before.
 - **Speech to text** always runs on your computer through Hermes, unless you set another provider in Hermes yourself.
 
+## Several servers
+
+Settings, Servers, *Add a server*: enter the `https://` address of another Hermes Agent Manager, the code if a page in front asks for one,
+and its password. Its agents then appear next to yours, in the web app and in the native app. Two agents with the same name get the name
+of their server behind it. Voices, skills, memory and jobs of an agent stay on its own server; its name in your list and whether you see
+it are only yours. Claude Code, the Agent Line, system jobs and the general voice stay per server.
+
+- Both servers need version 0.2 or newer. An older one works, but without notifications and pictures.
+- Your server does the talking: only it has to reach the other one, your phone does not.
+- When a server is away, its agents show that and everything else goes on. It comes back by itself.
+- Remove it in the same place. That also ends the sign-in on the other server.
+
+## Notifications (native app)
+
+New messages, questions that wait for you, and finished or failed jobs. On by default; Settings, *This app* turns it off. A tap opens the
+conversation. No push service and no account are involved, and that sets the limits:
+
+| | Works | Limits |
+|---|---|---|
+| Android | also with the app closed | A small lasting notification, and some battery: the app keeps one connection open. After a restart of the phone open the app once. Some phones stop apps to save battery: set its battery use to *Unrestricted* |
+| iPhone | while the app is open and about half a minute after | A closed app cannot be told anything without Apple's paid push service. Use the web app's notice after calls, or your chat app, for that |
+| macOS, Linux | while the app runs, also minimised | Linux needs `notify-send` |
+| Windows | inside the app only | |
+
+A job that runs more often than every half hour only tells when it fails.
+
 ## When something is wrong
 
 | You see | Do |

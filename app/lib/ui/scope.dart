@@ -55,8 +55,13 @@ class AgentAvatar extends StatelessWidget {
   final bool sm;
 
   @override
-  Widget build(BuildContext context) =>
-      Avatar(context.app.indexOf(profile), label ?? context.app.labelOf(profile), sm: sm, dot: dot);
+  Widget build(BuildContext context) => Avatar(
+    context.app.indexOf(profile),
+    label ?? context.app.labelOf(profile),
+    sm: sm,
+    dot: dot,
+    picture: context.app.picture(profile),
+  );
 }
 
 /// The search box of the list column, for the "/" key, and the rows for the j and k keys.

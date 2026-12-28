@@ -108,6 +108,14 @@ class Prefs {
   bool get notify => _p.getBool('live.notify') ?? true;
   set notify(bool v) => _p.setBool('live.notify', v);
 
+  /// Notifications about new messages, questions and finished jobs.
+  bool get news => _p.getBool('news') ?? true;
+  set news(bool v) => _p.setBool('news', v);
+
+  /// Android: stay connected for them when the app is not on the screen.
+  bool get background => _p.getBool('news.background') ?? true;
+  set background(bool v) => _p.setBool('news.background', v);
+
   bool get autoplay => _p.getBool('voice.autoplay') ?? true;
   set autoplay(bool v) => _p.setBool('voice.autoplay', v);
 

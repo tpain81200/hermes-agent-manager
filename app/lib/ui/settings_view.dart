@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -15,7 +16,9 @@ import 'dialogs.dart';
 import 'kit.dart';
 import 'md.dart';
 import 'parts.dart';
+import 'picture.dart';
 import 'scope.dart';
+import 'servers_section.dart';
 
 typedef SayLine = ({String text, String kind});
 
@@ -335,6 +338,7 @@ class _SettingsViewState extends State<SettingsView> {
               if (s == null && _error == null) const Faint('Loading…', size: 14),
               if (_error != null) Notice('err', 'alert', 'Couldn’t load the settings: $_error'),
               if (s != null) ...[..._assistant(s), ..._voice(app, s), ..._agents(s), ..._server(s)],
+              const ServersSection(key: ValueKey('servers')), // keeps what was typed when rows above it change
               ..._account(app),
               ..._device(app),
               ..._connection(app),
@@ -578,7 +582,11 @@ class _SettingsViewState extends State<SettingsView> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      Faint(id, size: 11.5, fixed: true),
+                      Faint(
+                        asText(asMap(a['server'])['name']).isEmpty ? id : asText(asMap(a['server'])['name']),
+                        size: 11.5,
+                        fixed: true,
+                      ),
                       if (fish.isNotEmpty || asText(a['piper_voice']).isNotEmpty) ...[
                         const SizedBox(width: 10),
                         const Tag('own voice'),
@@ -601,6 +609,7 @@ class _SettingsViewState extends State<SettingsView> {
                       ),
                     ],
                   ),
+                  PictureRow(id, key: const ValueKey('picture')),
                   SetRow(
                     'Show this agent',
                     text: 'Hidden agents keep running; they only disappear from Home, Live and Chats.',
@@ -815,6 +824,36 @@ class _SettingsViewState extends State<SettingsView> {
               'Tells the phone that a call is going on, so a car or headset can show, mute and end it. '
               'Start the call on the phone. New and not yet tried in real cars.',
           children: [Seg(onOff, prefs.car, (v) => set(() => prefs.car = v))],
+        ),
+      SetRow(
+        'Notifications',
+        text:
+            'New messages, questions that wait for you, and finished or failed jobs, from all servers. '
+            '${Platform.isIOS
+                ? 'On an iPhone only while the app is open and for about half a minute after: more needs Apple’s paid push service.'
+                : Platform.isAndroid
+                ? 'A tap opens the conversation.'
+                : 'The app must be running; its window may be minimised.'}',
+        children: [
+          Seg(onOff, prefs.news, (v) {
+            set(() => prefs.news = v);
+            app.applyNews();
+          }),
+        ],
+      ),
+      if (Platform.isAndroid && prefs.news)
+        SetRow(
+          'Notifications in the background',
+          text:
+              'Stays connected when the app is not on the screen, also after you swipe it away. Android shows a small '
+              'lasting notification for this, and it uses some battery. After a restart of the phone, open the app '
+              'once. If messages come late, set the app’s battery use to “Unrestricted” in Android’s settings.',
+          children: [
+            Seg(onOff, prefs.background, (v) {
+              set(() => prefs.background = v);
+              app.applyNews();
+            }),
+          ],
         ),
       SetRow(
         'Tell me when it is done',

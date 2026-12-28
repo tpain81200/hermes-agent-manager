@@ -21,6 +21,7 @@ PIPER_VOICE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]{1,40}-(x_low|low
 TZ_RE = re.compile(r"^[A-Za-z0-9_+-]{1,40}(/[A-Za-z0-9_+-]{1,40}){0,2}$")
 DEFAULTS = {"name": DEFAULT_NAME, "timezone": "", "platform": "auto", "public_hosts": [], "order": [], "agents": {},
             "voice": {"engine": "auto", "fish_model": FISH_MODELS[0], "fish_voice": "", "piper_voice": ""}}
+REF_RE = re.compile(r"^(s[0-9a-f]{8})~([a-z0-9][a-z0-9_-]{0,63})$")  # an agent of an added server (server/servers.py)
 AGENT_KEYS = ("label", "hidden", "fish_voice", "piper_voice", "chat")
 MAX_KEY = 400
 
@@ -139,7 +140,7 @@ def _merge(cur: dict, patch: dict, strict: bool = True) -> None:
         cur["public_hosts"] = list(dict.fromkeys(clean))
 
     def order(v):
-        if not isinstance(v, list) or not all(isinstance(p, str) and config.PROFILE_RE.match(p) for p in v) or len(v) > 200:
+        if not isinstance(v, list) or not all(isinstance(p, str) and (config.PROFILE_RE.match(p) or REF_RE.match(p)) for p in v) or len(v) > 200:
             raise SettingsError("invalid order")
         cur["order"] = v
 
@@ -150,7 +151,10 @@ def _merge(cur: dict, patch: dict, strict: bool = True) -> None:
         if not isinstance(v, dict) or len(v) > 200:
             raise SettingsError("invalid agents")
         for p, new in v.items():
-            if not config.PROFILE_RE.match(str(p)) or (strict and p not in config.discover_profiles()):
+            if REF_RE.match(str(p)):  # only how it is shown here; the rest belongs to its own server
+                if not isinstance(new, dict) or set(new) - {"label", "hidden"}:
+                    raise SettingsError("unknown agent setting")
+            elif not config.PROFILE_RE.match(str(p)) or (strict and p not in config.discover_profiles()):
                 raise SettingsError("unknown agent")
             a = dict(cur["agents"].get(p, {}))
             _agent(a, new)
@@ -179,6 +183,16 @@ def save(patch: dict) -> dict:
         atomic_write(path(), json.dumps(cur, indent=1), mode=0o600)
         _cache.clear()
     return load()
+
+
+def forget_server(sid: str) -> None:
+    with _lock:
+        cur = copy.deepcopy(load())
+        cur["agents"] = {k: v for k, v in cur["agents"].items() if not k.startswith(f"{sid}~")}
+        cur["order"] = [k for k in cur["order"] if not k.startswith(f"{sid}~")]
+        if cur != load():
+            atomic_write(path(), json.dumps(cur, indent=1), mode=0o600)
+            _cache.clear()
 
 
 # --------------------------------------------------------------------------------------------- Fish Audio key

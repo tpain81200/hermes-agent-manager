@@ -89,6 +89,9 @@ class ChatController extends ChangeNotifier {
   String Function(String source) platformLabel = (s) => s;
   bool Function() hermesUp = () => true;
 
+  /// The added server this agent is on, if it is not on ours.
+  String? Function() server = () => null;
+
   /// Write into a chat-app conversation that is not the active one any more.
   bool allowDetached = false;
   bool get detached => meta['chat_platform'] == true && meta['routed'] == false && !allowDetached;
@@ -126,7 +129,9 @@ class ChatController extends ChangeNotifier {
       : detached
       ? 'This conversation is no longer active in ${platformLabel(asText(meta['source']))}.'
       : !hermesUp()
-      ? 'The bridge to the Hermes gateway is reconnecting…'
+      ? (server() == null
+            ? 'The bridge to the Hermes gateway is reconnecting…'
+            : '${server()} is not connected right now.')
       : attachError != null
       ? 'The gateway refused to attach: $attachError'
       : attached

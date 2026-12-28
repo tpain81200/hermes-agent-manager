@@ -152,6 +152,14 @@ class FakeServer {
     }
     if (!tokenValid || r.headers.value('authorization') != 'Bearer $current')
       return json({'error': 'Sign in first.'}, 401);
+    if (path == '/api/agents/picture' && r.method == 'GET') {
+      final b = pictures[q['profile']];
+      if (b == null) return json({'error': 'no picture'}, 404);
+      res
+        ..headers.contentType = ContentType('image', 'png')
+        ..add(b);
+      return unawaited(res.close());
+    }
     if (path == '/ws') {
       final ws = await WebSocketTransformer.upgrade(r);
       sockets.add(ws);
@@ -183,6 +191,42 @@ class FakeServer {
             await res.flush();
           }
           return unawaited(res.close());
+        case '/api/agents/picture':
+          pictures['${body['profile']}'] = base64Decode('${body['data_b64']}');
+          return json({'ok': true, 'picture': 'v1'});
+        case '/api/agents/picture/remove':
+          pictures.remove('${body['profile']}');
+          return json({'ok': true, 'picture': ''});
+        case '/api/servers/check':
+          return json({
+            'attempt': 'a1',
+            'url': 'https://cabin.example',
+            'name': 'Demo',
+            'step': 'code',
+            'title': 'Gate',
+            'label': 'Code',
+            'digits': 6,
+          });
+        case '/api/servers/code':
+          final ok = body['code'] == '246810';
+          return json({
+            'attempt': 'a1', 'url': 'https://cabin.example', 'name': 'Demo', //
+            if (ok)
+              'step': 'password'
+            else ...{
+              'step': 'code',
+              'title': 'Gate',
+              'label': 'Code',
+              'error': 'Wrong code.',
+            },
+          });
+        case '/api/servers/add':
+          if (body['password'] != password) return json({'error': 'Wrong password.'}, 403);
+          far = true;
+          return json({'ok': true, 'servers': _servers()});
+        case '/api/servers/remove':
+          far = false;
+          return json({'servers': _servers()});
         case '/api/password':
           if (body['current'] != password) return json({'error': 'Wrong password.'}, 403);
           current = 'hamt_new';
@@ -250,9 +294,19 @@ class FakeServer {
               {
                 'id': a.key,
                 'label': a.value,
+                'picture': pictures.containsKey(a.key) ? 'v1' : '',
                 'chat': {'id': 'chat-${a.key}', 'source': 'telegram', 'title': 'Main chat'},
               },
+            if (far)
+              {
+                'id': 's00000001~atlas',
+                'label': 'Atlas (Cabin)',
+                'server': {'id': 's00000001', 'name': 'Cabin'},
+                'up': farUp,
+                'chat': {'id': 'chat-atlas', 'source': 'telegram', 'title': 'Main chat'},
+              },
           ],
+          'servers': _servers(),
           'platforms': {'telegram': 'Telegram'},
           'voice': {'ready': true, 'engine': 'fish', 'local': true},
           'bridge': {'connected': true, 'error': null},
@@ -343,13 +397,29 @@ class FakeServer {
     return json({'error': 'not found'}, 404);
   }
 
+  final pictures = <String, List<int>>{};
+
+  /// An added server with one agent.
+  bool far = false, farUp = true;
+  List<J> _servers() => [
+    if (far)
+      {
+        'id': 's00000001',
+        'name': 'Cabin',
+        'url': 'https://cabin.example',
+        'state': farUp ? 'online' : 'offline', //
+        'error': '', 'hermes': farUp, 'agents': 1,
+      },
+  ];
+
   bool everywhere = false;
   final ownVoice = <String, String>{};
 
   J _settings() => {
     'name': 'Demo',
     'agents': {
-      for (final a in _agents.entries) a.key: {'label': a.value, 'fish_voice': ownVoice[a.key] ?? '', 'everywhere': everywhere},
+      for (final a in _agents.entries)
+        a.key: {'label': a.value, 'fish_voice': ownVoice[a.key] ?? '', 'everywhere': everywhere},
     },
     'voice': {
       'engine': 'auto',

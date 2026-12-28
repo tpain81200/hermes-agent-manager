@@ -228,9 +228,10 @@ export function fuzzy(q, text) {
   return score;
 }
 /** Names from the server (start-up data): the assistant's name, the chat apps, the agents in order. */
-export const app = { name: 'Hermes', platforms: {}, agents: [] };
+export const app = { name: 'Hermes', platforms: {}, agents: [], pictures: {} };
 export function setAppInfo(boot) {
   app.name = boot.name || 'Hermes'; app.platforms = boot.platforms || {}; app.agents = (boot.profiles || []).map(p => p.id);
+  app.pictures = Object.fromEntries((boot.profiles || []).filter(p => p.picture).map(p => [p.id, p.picture]));
   document.title = app.name;
 }
 const OWN_LABEL = { cli: 'CLI', tui: 'TUI', gui: 'App', local: 'App', oneshot: 'One-shot', cron: 'Cron', subagent: 'Sub-agent', webapp: 'App', tool: 'Tool', acp: 'Editor', desktop: 'Desktop', kanban: 'Kanban', webhook: 'Webhook', a2a: 'Agent' };
@@ -238,8 +239,16 @@ export const platformLabel = (s) => app.platforms[s] || OWN_LABEL[s] || (s ? s[0
 export function initials(label) { return (label || '?').split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase(); }
 export function avatarFor(profile, label, size = '') {
   const i = Math.max(0, app.agents.indexOf(profile)) % 5; // a steady colour per agent
-  return el('div', { class: `avatar ${i ? 'c' + i : ''} ${size}` }, initials(label));
+  const av = el('div', { class: `avatar ${i ? 'c' + i : ''} ${size}` }, initials(label)), src = pictureOf(profile);
+  if (src) {
+    const img = el('img', { src, alt: '', draggable: 'false' });
+    img.addEventListener('error', () => img.remove()); // the initials are underneath
+    av.append(img);
+  }
+  return av;
 }
+/** The address of an agent's own picture, or null. */
+export const pictureOf = (profile) => app.pictures[profile] ? `/api/agents/picture?profile=${encodeURIComponent(profile)}&v=${encodeURIComponent(app.pictures[profile])}` : null;
 export function skeletonList(n = 6) { return el('div', null, Array.from({ length: n }, () => el('div', { class: 'skel skel-item' }))); }
 export function emptyState(iconName, title, text, action) {
   return el('div', { class: 'empty' }, el('div', { class: 'big' }, icon(iconName)), el('h3', { text: title }), text ? el('p', { text }) : null, action || null);

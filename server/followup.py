@@ -16,7 +16,7 @@ import uuid
 
 from aiohttp import web
 
-from . import auth, config, live, redact
+from . import auth, config, live, pictures, redact
 from .gateway_bridge import GatewayError
 from .security import bearer
 
@@ -151,11 +151,24 @@ class Center:
         text = " ".join(redact.mask_live_secrets(live.plain(text)).split())
         label = config.PROFILE_LABELS.get(f.profile, f.profile)
         notice = {"id": uuid.uuid4().hex, "kind": kind, "profile": f.profile, "session_id": f.sid, "label": label, "at": time.time(),
+                  "picture": pictures.version(f.profile),
                   "title": {"done": f"{label} is done", "waiting": f"{label} needs your answer"}.get(kind, f"{label} stopped with a problem"),
                   "text": text[:177] + "…" if len(text) > 178 else text}
         self.notices = [n for n in self.notices if n["at"] > time.time() - KEEP_S][-49:] + [notice]
         log.info("call follow-up profile=%s: %s", f.profile, kind)
         await self.app["broadcast"](self.app, {"type": "notice", "notice": notice})
+        if push:
+            self.spawn(push.send_all(notice))
+
+    def told(self, profile: str, sid: str) -> bool:
+        """Was a call in this conversation just reported as done? Then its answer is not news a second time."""
+        return any(n["kind"] != "waiting" and (n["profile"], n["session_id"]) == (profile, sid) and n["at"] > time.time() - 60 for n in self.notices)
+
+    async def pass_on(self, n: dict) -> None:
+        """A notice of another server (server/servers.py), already named for this one."""
+        notice = {**{k: str(n.get(k) or "")[:300] for k in ("id", "kind", "profile", "session_id", "label", "title", "text", "picture")}, "at": time.time()}
+        self.notices = [x for x in self.notices if x["at"] > time.time() - KEEP_S][-49:] + [notice]
+        await self.app["broadcast"](self.app, {"type": "notice", "notice": notice}, own=True)
         if push:
             self.spawn(push.send_all(notice))
 
