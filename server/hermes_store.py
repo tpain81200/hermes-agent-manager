@@ -481,7 +481,8 @@ def subagents_of(profile: str, parent_id: str) -> list[dict]:
                         results[res["subagent_id"]] = res
             asyncs = []
             if "async_delegations" in tables:
-                for r in con.execute("SELECT delegation_id, state, dispatched_at, completed_at, event_json, task_json "
+                pid = "owner_pid" if "owner_pid" in _cols(con, "async_delegations") else "NULL"
+                for r in con.execute(f"SELECT delegation_id, state, dispatched_at, completed_at, event_json, task_json, {pid} AS owner_pid "
                                      "FROM async_delegations WHERE parent_session_id=? OR origin_session_id=?",
                                      (parent_id, parent_id)):
                     asyncs.append(dict(r))
@@ -532,7 +533,8 @@ def subagents_of(profile: str, parent_id: str) -> list[dict]:
             continue
         ev = _json(a.get("event_json")) or {}
         task = _json(a.get("task_json")) or {}
-        live = a.get("state") in ("running", "stalling", "finalizing")
+        # One whose Hermes process is gone (a restart in the middle) never gets another state.
+        live = a.get("state") in ("running", "stalling", "finalizing") and (a.get("owner_pid") is None or _pid_alive(a["owner_pid"]))
         out.append({
             "session_id": None, "subagent_id": None, "delegation_id": a.get("delegation_id"), "background": True,
             "title": "Background delegation", "status": "running" if live else (

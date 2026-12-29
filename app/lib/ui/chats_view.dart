@@ -379,10 +379,7 @@ class _ChatsListState extends State<ChatsList> with Every {
     final gw = app.chatApp(a.id);
     final online = app.agentUp(a.id) && (gw.isEmpty || gw['state'] == 'connected');
     final last = toDate(r?.lastAt ?? a.chat['last_activity_at'] ?? a.chat['started_at']);
-    final at = (last?.millisecondsSinceEpoch ?? 0) / 1000, key = 'chats.seen.${a.id}';
-    final seen = app.prefs.get<num?>(key, null);
-    if (last != null && (selected || seen == null) && seen != at) app.prefs.set(key, at);
-    final unread = !selected && seen != null && at > seen;
+    final unread = !selected && app.unread(r);
     final n = a.chat['message_count'];
     final text = r != null && r.lastMessage.isNotEmpty
         ? '${r.lastMessageMine ? 'You: ' : ''}${r.lastMessage}'

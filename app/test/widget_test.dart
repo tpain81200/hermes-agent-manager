@@ -213,6 +213,49 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('phone: a chat that was read is not bold in the list, whatever arrived while it was open', (t) async {
+    await launch(t);
+    app.router.go('chats');
+    bool bold() => t
+        .widgetList<Text>(find.byType(Text))
+        .any((x) => (x.data ?? '').startsWith('News') && x.style?.fontWeight == FontWeight.w600);
+    void news(int id) {
+      final row = {'id': id, 'role': 'assistant', 'kind': 'assistant', 'text': 'News $id', 'ts': 1767250000.0 + id};
+      server.rows['chat-atlas']!.add(row);
+      server.push({
+        'type': 'rows',
+        'profile': 'atlas',
+        'session_id': 'chat-atlas',
+        'rows': [row],
+      });
+      server.push({'type': 'sessions_changed'});
+    }
+
+    await settle(t, () => find.text('LIVE AGENT SESSIONS').evaluate().isNotEmpty && app.sessionsLoaded, 'the list');
+    news(50);
+    await settle(t, bold, 'the news in the list');
+    app.router.go('chats/atlas');
+    await settle(t, () => find.textContaining('News 50').evaluate().isNotEmpty, 'the chat');
+    news(51);
+    await settle(t, () => find.textContaining('News 51').evaluate().isNotEmpty, 'the next message');
+    app.router.go('chats');
+    await settle(t, () => app.sessions.any((s) => s.lastMessage == 'News 51'), 'the new list');
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('News 51'), findsOneWidget);
+    expect(bold(), isFalse);
+    expect(server.readAt['atlas'], 1767250051.0);
+    // In the background nothing is read.
+    app.router.go('chats/atlas');
+    await settle(t, () => find.textContaining('News 51').evaluate().isNotEmpty, 'the chat');
+    app.away();
+    news(52);
+    await settle(t, () => find.textContaining('News 52').evaluate().isNotEmpty, 'a message in the background');
+    expect(server.readAt['atlas'], 1767250051.0);
+    await t.runAsync(() async => app.resumed());
+    await settle(t, () => server.readAt['atlas'] == 1767250052.0, 'that it is read now');
+    await finish(t);
+  });
+
   Finder button(String label) => find.byWidgetPredicate((w) => w is IconBtn && w.label == label);
 
   testWidgets('old sub-agent chats: the setting is on, and an archived one is brought back', (t) async {

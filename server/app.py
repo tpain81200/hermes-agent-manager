@@ -20,7 +20,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, app_platform, auth, channel, documents, followup, hermes_voice, live, move_run, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, voice
+from . import agentline, app_platform, auth, channel, documents, followup, hermes_voice, live, move_run, news, owner_input, pictures, platforms, reads, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -112,6 +112,23 @@ async def api_prefs_set(request):
     return web.json_response(prefs)
 
 
+async def api_chat_read(request):
+    """The owner has read an agent's main conversation, up to the message of time `at`. Every device is told."""
+    body = await _json_body(request)
+    profile, sid, at = body.get("profile"), body.get("session_id"), body.get("at")
+    if profile not in config.PROFILES:
+        return jerr("unknown profile")
+    if at is not None and (isinstance(at, bool) or not isinstance(at, (int, float)) or not 0 <= at < 1e11):
+        return jerr("invalid time")
+    main = await asyncio.to_thread(request.app["store"].chat_session, profile)
+    if not main or main.get("id") != sid:
+        return web.json_response({"ok": True, "main": False})
+    at, changed = await asyncio.to_thread(reads.mark, profile, at)
+    if changed:
+        await _broadcast(request.app, {"type": "read", "profile": profile, "at": at})
+    return web.json_response({"ok": True, "main": True, "read_at": at})
+
+
 # ------------------------------------------------------------------------------------------- core
 
 async def api_bootstrap(request):
@@ -192,6 +209,8 @@ async def api_hermes_sessions(request):
         for r in rows:
             if pinned.get(r["profile"]) == r["id"]:
                 r["last_message"] = _last_message(store, r["profile"], r["id"])
+                r["read_at"] = reads.read_at(r["profile"], (r["last_message"] or {}).get("ts"))
+        _settle_helpers(rows)
         return rows, pinned
 
     rows, pinned = await asyncio.to_thread(collect)
@@ -210,6 +229,17 @@ async def api_hermes_sessions(request):
             j = cron.job_for_session(r["profile"], r.get("title"), jobs)
             r["cron_job"] = {"id": j.get("id"), "name": j.get("name"), "profile": j.get("profile")} if j else None
     return web.json_response({"sessions": rows, "pinned": pinned})
+
+
+def _settle_helpers(rows: list[dict]) -> None:
+    """A sub-agent whose Hermes process went away in the middle never gets its end stored. It is not running."""
+    parents = {(r["profile"], r["parent_session_id"]) for r in rows
+               if r.get("source") == "subagent" and r.get("ended_at") is None and r.get("parent_session_id")}
+    status = {(p, k["session_id"]): k["status"] for p, up in parents for k in subagents_of(p, up)}
+    for r in rows:
+        s = status.get((r["profile"], r["id"]))
+        if r.get("ended_at") is None and s not in (None, "running"):
+            r["ended_at"], r["end_reason"] = r.get("last_at"), r.get("end_reason") or s
 
 
 def _last_message(store: HermesStore, profile: str, sid: str) -> dict | None:
@@ -826,7 +856,7 @@ def _activity_signature(store: HermesStore):
     sig = []
     for p in config.PROFILES:
         rows = store.list_sessions(p, limit=5)
-        sig.append(tuple((r["id"], r.get("message_count"), r.get("last_at")) for r in rows))
+        sig.append(tuple((r["id"], r.get("message_count"), r.get("last_at"), r.get("ended_at")) for r in rows))
     return tuple(sig)
 
 
@@ -933,6 +963,7 @@ def make_app(port: int | None = None) -> web.Application:
     r.add_get("/api/status", api_status)
     r.add_get("/api/prefs", api_prefs)
     r.add_post("/api/prefs", api_prefs_set)
+    r.add_post("/api/chat/read", api_chat_read)
     r.add_get("/api/hermes/sessions", api_hermes_sessions)
     r.add_get("/api/hermes/session", api_hermes_session)
     r.add_get("/api/hermes/messages", api_hermes_messages)

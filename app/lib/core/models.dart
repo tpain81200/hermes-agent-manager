@@ -126,6 +126,8 @@ class Session {
       running = raw['turn_running'] == true,
       machine = raw['machine'] == true,
       lastMessage = asText(asMap(raw['last_message'])['text']),
+      lastMessageAt = (asMap(raw['last_message'])['ts'] as num?)?.toDouble() ?? 0,
+      readAt = (raw['read_at'] as num?)?.toDouble(),
       lastMessageMine = asMap(raw['last_message'])['role'] == 'user';
 
   final Json raw;
@@ -133,6 +135,10 @@ class Session {
   final DateTime? lastAt;
   final int messageCount;
   final bool ended, pinned, running, machine, lastMessageMine;
+
+  /// Main conversations only: when the newest message was written, and up to when the owner has read (null: older server).
+  final double lastMessageAt;
+  final double? readAt;
 
   String get displayTitle => title.isNotEmpty
       ? title
@@ -191,6 +197,9 @@ class ChatRow {
   bool get truncated => raw['truncated'] == true;
   bool get viaApp => asMap(raw['meta'])['via_app'] == true;
   final DateTime? at;
+
+  /// The time exactly as the server has it.
+  double get ts => (raw['ts'] as num?)?.toDouble() ?? 0;
   final List<MediaItem> media;
   final List<ToolCall> toolCalls;
   VoiceClip? voice;

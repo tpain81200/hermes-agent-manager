@@ -70,7 +70,7 @@ def db(profile, sessions=(), routes=()):
     con = sqlite3.connect(home(profile) / "state.db")
     con.executescript("""
         CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, source TEXT, chat_type TEXT, session_key TEXT, parent_session_id TEXT, title TEXT,
-            message_count INTEGER, started_at REAL, ended_at REAL, last_activity_at REAL, hidden INTEGER DEFAULT 0, chat_id TEXT, user_id TEXT,
+            message_count INTEGER, started_at REAL, ended_at REAL, end_reason TEXT, last_activity_at REAL, hidden INTEGER DEFAULT 0, chat_id TEXT, user_id TEXT,
             archived INTEGER DEFAULT 0);
         CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT, timestamp REAL, tool_calls TEXT,
             tool_name TEXT, tool_call_id TEXT, display_kind TEXT, display_metadata TEXT, active INTEGER DEFAULT 1);

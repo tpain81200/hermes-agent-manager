@@ -319,6 +319,7 @@ class AppState extends ChangeNotifier {
     _waited(null);
     unawaited(Native.stay(false));
     _pictures.clear();
+    _readAt.clear();
     _servers = null;
     prefs.set('news.last', 0); // another server has another clock
     phase = Phase.signedOut;
@@ -395,6 +396,48 @@ class AppState extends ChangeNotifier {
     await loadSessions();
   }
 
+  // ------------------------------------------------------------------------------------------ read or new
+
+  /// Up to when each agent's main conversation was read, as far as the server knows. It counts on every device; the copy
+  /// in the preferences covers the time without a connection.
+  final _readAt = <String, double>{};
+  double _read(String profile) =>
+      math.max(_readAt[profile] ?? 0, prefs.get<num>('chats.seen.$profile', 0).toDouble());
+
+  void _heardRead(String profile, Object? at) {
+    if (at is num && at > (_readAt[profile] ?? 0)) _readAt[profile] = at.toDouble();
+  }
+
+  /// Has the agent said something in its main conversation [s] that was on no screen yet?
+  bool unread(Session? s) =>
+      s != null && s.lastMessageAt > 0 && !s.lastMessageMine && s.lastMessageAt > _read(s.profile) + .001;
+
+  /// Messages up to [at] (the server's clock) were on the screen.
+  void markRead(String profile, String sessionId, double at) {
+    final api = _api;
+    if (at <= 0 || api == null || phase != Phase.signedIn || agent(profile)?.chatId != sessionId) return;
+    if (at > prefs.get<num>('chats.seen.$profile', 0)) {
+      prefs.set('chats.seen.$profile', at);
+      scheduleMicrotask(notifyListeners); // this can come out of a page that is just being closed
+    }
+    final before = _readAt[profile] ?? 0;
+    if (at <= before + .001) return;
+    _readAt[profile] = at;
+    unawaited(_tellRead(api, profile, sessionId, at, before));
+  }
+
+  Future<void> _tellRead(Api api, String profile, String sessionId, double at, double before) async {
+    try {
+      await api.post('/api/chat/read', {'profile': profile, 'session_id': sessionId, 'at': at});
+    } on ApiException {
+      // The next message, or coming back to the app, tries again.
+      if (_readAt[profile] == at) _readAt[profile] = before;
+    }
+  }
+
+  /// Now, on the server's clock.
+  double get serverNow => DateTime.now().millisecondsSinceEpoch / 1000 + clockSkew;
+
   // ------------------------------------------------------------------------------------------ Claude Code
 
   /// Names this app to the server, so that only one place drives a session at a time.
@@ -459,6 +502,12 @@ class AppState extends ChangeNotifier {
       final j = await api.get('/api/hermes/sessions', {'profile': 'all'});
       if (!identical(api, _api) || phase != Phase.signedIn) return;
       sessions = asMaps(j['sessions']).map(Session.from).where((s) => s.id.isNotEmpty).toList();
+      for (final s in sessions.where((s) => s.pinned)) {
+        _heardRead(s.profile, s.readAt);
+        // An older server does not know: what is there the first time counts as read.
+        if (s.readAt == null && prefs.get<num?>('chats.seen.${s.profile}', null) == null)
+          prefs.set('chats.seen.${s.profile}', s.lastMessageAt);
+      }
       sessionsLoaded = true;
       notifyListeners();
     } on ApiException {
@@ -527,6 +576,9 @@ class AppState extends ChangeNotifier {
       case 'servers':
         _servers = asMaps(m['servers']);
         notifyListeners();
+      case 'read':
+        _heardRead(asText(m['profile']), m['at']);
+        notifyListeners();
       case 'sessions_changed':
         _sessionsSoon?.cancel();
         _sessionsSoon = Timer(const Duration(milliseconds: 400), () => unawaited(loadSessions()));
@@ -567,10 +619,11 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  bool _away = false;
+  bool _away = false, _hidden = false;
 
   /// A phone app that is not on the screen only listens.
   void away() {
+    _hidden = true;
     if (!Native.phone || phase != Phase.signedIn) return;
     _away = true;
     _socket?.calm = true;
@@ -611,12 +664,22 @@ class AppState extends ChangeNotifier {
 
   /// The app came back to the front.
   void resumed() {
-    _away = false;
+    _away = _hidden = false;
     if (phase != Phase.signedIn) return;
     _socket?.calm = false;
     _socket?.nudge();
     unawaited(refresh());
+    for (final e in _chats.values) {
+      e.chat.cameBack();
+    }
+    onResumed.value++;
   }
+
+  /// Counts up each time the app comes back to the front.
+  final onResumed = ValueNotifier(0);
+
+  /// Can the owner see the app right now?
+  bool get looking => !_hidden;
 
   // ------------------------------------------------------------------------------------------ conversations
 

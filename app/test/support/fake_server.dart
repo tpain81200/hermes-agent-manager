@@ -265,6 +265,13 @@ class FakeServer {
             'session_id': 'chat-${body['profile']}',
             'created': false,
           });
+        case '/api/chat/read' when keepsRead:
+          final p = '${body['profile']}', at = (body['at'] as num).toDouble();
+          if (at > (readAt[p] ?? 0)) {
+            readAt[p] = at;
+            push({'type': 'read', 'profile': p, 'at': at});
+          }
+          return json({'ok': true});
         case '/api/chat/new':
           final id = 'new-${++_receipt}';
           rows[id] = [];
@@ -370,7 +377,12 @@ class FakeServer {
                 'message_count': rows['chat-$a']!.length,
                 'chat_pinned': true,
                 if (rows['chat-$a']!.isNotEmpty)
-                  'last_message': {'role': 'assistant', 'text': 'Two things are waiting'},
+                  'last_message': {
+                    'role': newest(a)['role'],
+                    'text': newest(a)['kind'] == 'assistant' ? '${newest(a)['text']}'.split('\n').first : newest(a)['text'],
+                    'ts': newest(a)['ts'],
+                  },
+                if (keepsRead) 'read_at': readAt[a] ??= (newest(a)['ts'] as num? ?? 0).toDouble(),
               },
             {
               'id': 'old-1',
@@ -425,6 +437,9 @@ class FakeServer {
           ],
           'has_more': false,
         });
+      case '/api/hermes/subagents':
+        helpersAsked++;
+        return helpersFail ? json({'error': 'away'}, 502) : json({'subagents': helpers});
       case '/api/owner-input':
         return json({'pending': <J>[]});
       case '/api/platform-move':
@@ -459,6 +474,17 @@ class FakeServer {
   }
 
   final pictures = <String, List<int>>{};
+
+  /// Up to when each main conversation was read; an older server keeps nothing.
+  final readAt = <String, double>{};
+  bool keepsRead = true;
+  J newest(String agent) =>
+      rows['chat-$agent']!.lastWhere((r) => r['kind'] == 'assistant' || r['kind'] == 'user', orElse: () => {});
+
+  /// The helpers of every conversation, and whether asking for them fails.
+  List<J> helpers = [];
+  bool helpersFail = false;
+  int helpersAsked = 0;
 
   /// An added server with one agent.
   bool far = false, farUp = true;

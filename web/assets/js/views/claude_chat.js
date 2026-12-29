@@ -41,7 +41,7 @@ export class ClaudeChat {
       this.unsubs.push(on('ws:cc_state', (m) => { if (m.sid === this.sid) this.setLive(m.state); }));
       this.unsubs.push(on('cc:attached', (m) => { if (m.sid === this.sid) this.setLive(m.state); }));
       this.unsubs.push(on('ws:claude_running', () => { this.renderHead(); this.renderFooter(); }));
-      this.unsubs.push(on('live', (m) => { if (!m.connected) this.renderFooter(); }));
+      this.unsubs.push(on('live', (m) => { m.connected ? this.refreshSubagents(true) : this.renderFooter(); }));
       live.ccAttach(sid).then(r => this.setLive(r.state)).catch(() => {});
     }
     this.poll = setInterval(() => this.tick(), 5000);
@@ -49,6 +49,7 @@ export class ClaudeChat {
   }
 
   destroy() {
+    this.gone = true;
     this.unDrop?.();
     this.unsubs.forEach(u => u()); this.unsubs = [];
     clearInterval(this.poll); clearTimeout(this.reloadT); clearTimeout(this.subT);
@@ -765,7 +766,9 @@ export class ClaudeChat {
     clearTimeout(this.subT);
     this.subT = setTimeout(async () => {
       if (!this.drawer?.isConnected && !this.subCount().running) return;
-      try { const r = await api(`/api/claude/subagents?id=${this.sid}`); this.subsFile = r.subagents || []; } catch { return; }
+      try { const r = await api(`/api/claude/subagents?id=${this.sid}`); this.subsFile = r.subagents || []; }
+      catch { if (!this.gone) this.refreshSubagents(); return; } // it asks on until it knows
+      if (this.gone) return;
       this._headSig = null; this.renderHead();
       if (this.drawer?.isConnected) this.drawSubagents();
       if (this.drawer?.isConnected || this.subCount().running) this.refreshSubagents();

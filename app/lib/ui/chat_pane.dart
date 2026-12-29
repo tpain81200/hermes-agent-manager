@@ -118,6 +118,8 @@ class _ChatPaneState extends State<ChatPane> with Every {
     super.initState();
     _spoken = chat.spokenReply.value;
     chat.spokenReply.addListener(_onVoice);
+    chat.addListener(_onRead);
+    _app.addListener(_onRead);
     unawaited(chat.ensureLoaded());
     every(const Duration(seconds: 4), () {
       if (chat.meta['source'] == 'subagent' && chat.meta['ended_at'] == null) unawaited(chat.catchUp());
@@ -127,8 +129,19 @@ class _ChatPaneState extends State<ChatPane> with Every {
   @override
   void dispose() {
     chat.spokenReply.removeListener(_onVoice);
+    chat.removeListener(_onRead);
+    _app.removeListener(_onRead);
+    // A reply that was read to its end, but whose stored row is not here yet.
+    if (_app.looking && (chat.reply?.complete ?? false)) _app.markRead(widget.profile, widget.sid, _app.serverNow);
     _app.release(chat);
     super.dispose();
+  }
+
+  /// What is on the screen is read, here and on every other device.
+  void _onRead() {
+    if (!_app.looking || !chat.loaded || chat.rows.isEmpty) return;
+    final at = chat.rows.last.ts;
+    _app.markRead(widget.profile, widget.sid, at > 0 ? at : chat.rows.fold(0, (m, r) => r.ts > m ? r.ts : m));
   }
 
   void _onVoice() {

@@ -9,6 +9,7 @@ import { state, go, live, on, setPref, refreshBoot, hermesUp } from '../app.js';
 import { mountFor as mountOwnerInput } from '../owner_input.js';
 import { LiveCall, liveCallSupported, liveCallActive } from '../live_call.js';
 import { talkButton } from '../talk.js';
+import * as reads from '../reads.js';
 
 export const hasList = true;
 export const hasDetail = (route) => route.parts.length > 0;
@@ -59,6 +60,7 @@ export function renderList(container) {
     el('div', { class: 'list-body', id: 'chat-list' }, skeletonList(8)));
   unsubs.forEach(u => u()); unsubs = [];
   unsubs.push(on('ws:sessions_changed', debounce(() => load(), 400)));
+  unsubs.push(on('ws:read', (m) => { if (reads.heard(m.profile, m.at)) drawList(); }));
   unsubs.push(on('prefs', () => drawList()));
   unsubs.push(on('boot', () => drawList()));
   clearInterval(refreshTimer); refreshTimer = setInterval(() => load(), 30000);
@@ -219,9 +221,7 @@ function liveAgents(body, q, sel, liveRows, kids) {
       const busy = agentBusy(a, row);
       const selected = sel === `${a.id}:${sig?.id}` || sel === `${a.id}:`;
       const last = row?.last_at || sig?.last_activity_at || sig?.started_at;
-      const seenKey = `chats.seen.${a.id}`;
-      if ((selected || storage.get(seenKey, null) === null) && last) storage.set(seenKey, last);
-      const unread = !selected && last && last > storage.get(seenKey, 0);
+      const unread = reads.unread(row) && !selected;
       const lm = row?.last_message;
       const preview = lm ? `${lm.role === 'user' ? 'You: ' : ''}${lm.text}` : row?.title || sig?.title || (sig ? (sig.message_count ? `${sig.message_count} messages` : 'New conversation') : 'No conversation yet. Say hello.');
       const card = el('a', { id: `live-agent-${a.id}`, class: `agent-card ${selected ? 'selected' : ''} ${unread ? 'unread' : ''}`, href: `#/chats/${a.id}`, title: `${a.label}: main conversation${unread ? ' · new activity' : ''}` },
@@ -476,6 +476,9 @@ class ChatView {
   }
 
   destroy() {
+    // A reply that was read to its end, but whose stored row is not here yet.
+    if (this.stream?.complete) this.markRead(Date.now() / 1000);
+    this.gone = true;
     this.call?.end();
     this.unDrop?.();
     this.unsubs.forEach(u => u()); this.unsubs = [];
@@ -525,8 +528,18 @@ class ChatView {
       }
     }));
     this.unsubs.push(on('ws:gateway', () => this.renderFooter()));
-    this.unsubs.push(on('live', (m) => { if (m.connected) this.catchUp(); this.renderFooter(); }));
+    this.unsubs.push(on('live', (m) => { if (m.connected) { this.catchUp(); this.refreshSubagents(true); } this.renderFooter(); }));
+    const again = () => { if (document.visibilityState === 'visible' && this.meta) { this.markRead(); this.catchUp(); this.refreshSubagents(true); } };
+    document.addEventListener('visibilitychange', again);
+    this.unsubs.push(() => document.removeEventListener('visibilitychange', again));
     this.unsubs.push(on('boot', () => this.renderHead()));
+  }
+
+  /** What is on the screen is read, here and on every other device. */
+  markRead(at) {
+    if (this.gone || !this.meta || document.visibilityState !== 'visible') return;
+    if ((state.boot?.agents || []).find(a => a.id === this.profile)?.chat?.id !== this.sid) return;
+    if (reads.mark(this.profile, this.sid, at || this.rows.reduce((m, r) => Math.max(m, r.ts || 0), 0))) drawList();
   }
 
   get sids() { return [this.sid]; }
@@ -561,9 +574,23 @@ class ChatView {
     this.renderHead();
     this.renderThread(true);
     this.renderFooter();
+    if (this.gone) return;
+    this.markRead();
     this.refreshSubagents(true);
-    if (this.meta.source === 'subagent' && !this.meta.ended_at) this.childPoll = setInterval(() => this.catchUp(), 4000);
+    if (this.meta.source === 'subagent' && !this.meta.ended_at) this.childPoll = setInterval(() => this.followChild(), 4000);
     if (this.canAttach()) live.watch(this.profile, this.sid, this.lastIdOf(this.sid) || 1);
+  }
+
+  /** An open sub-agent: its messages, and whether it is still at work. */
+  async followChild() {
+    await this.catchUp();
+    try {
+      const meta = await api(`/api/hermes/session?profile=${encodeURIComponent(this.profile)}&id=${encodeURIComponent(this.sid)}`);
+      if (this.gone) return;
+      this.meta = meta;
+    } catch { return; } // the next round
+    if (this.meta.ended_at) clearInterval(this.childPoll);
+    this.renderHead(); this.renderThread(false); this.renderFooter();
   }
 
   lastIdOf(sid) { let m = 0; for (const r of this.rows) if (r._sid === sid && r.id > m) m = r.id; return m; }
@@ -763,6 +790,7 @@ class ChatView {
       }
     }
     if (this.meta) this.meta.message_count = Math.max(this.meta.message_count || 0, this.rows.length);
+    this.markRead();
     this.renderThread(false);
   }
 
@@ -967,14 +995,18 @@ class ChatView {
     return el('div', { class: 'msg assistant' }, el('div', { class: 'gutter' }, avatarFor(this.profile, profLabel(this.profile), 'sm')), body);
   }
 
+  /** The helpers of this conversation; again every few seconds while one is working, also when the server did not answer. */
   refreshSubagents(now) {
+    if (this.gone || !this.meta || this.meta.source === 'subagent' || (this.subTimer && !now)) return;
     clearTimeout(this.subTimer);
     this.subTimer = setTimeout(async () => {
-      if (!this.meta || this.meta.source === 'subagent') return;
-      try {
-        const r = await api(`/api/hermes/subagents?profile=${encodeURIComponent(this.profile)}&id=${encodeURIComponent(this.sid)}`);
-        this.subs = r.subagents || [];
-      } catch { return; }
+      this.subTimer = null;
+      const turn = this.subTurn = (this.subTurn || 0) + 1;
+      let r;
+      try { r = await api(`/api/hermes/subagents?profile=${encodeURIComponent(this.profile)}&id=${encodeURIComponent(this.sid)}`); }
+      catch { if (turn === this.subTurn && this.subRunning) this.refreshSubagents(); return; }
+      if (this.gone || turn !== this.subTurn) return; // a newer answer counts
+      this.subs = r.subagents || [];
       this.subCount = this.subs.length;
       this.subRunning = this.subs.filter(x => x.status === 'running').length;
       this.renderHead(); this.renderFooter();
@@ -1085,7 +1117,7 @@ class ChatView {
       }
       case 'session.info': this.renderHead(); break;
       default:
-        if (ev.type && ev.type.startsWith('subagent.')) { this.liveSubs.set(p.subagent_id || p.child_session_id || ev.seq, p); this.refreshSubagents(); }
+        if (ev.type && ev.type.startsWith('subagent.')) { this.liveSubs.set(p.subagent_id || p.child_session_id || ev.seq, p); this.refreshSubagents(ev.type === 'subagent.complete'); }
         break;
     }
     this.scheduleRender();

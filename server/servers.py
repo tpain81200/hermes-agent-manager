@@ -507,6 +507,9 @@ class Hub:
             self.push({"type": "settings"})
         elif kind == "sessions_changed":
             self.push({"type": "sessions_changed"})
+        elif kind == "read":
+            if _good(msg.get("profile")) and isinstance(msg.get("at"), (int, float)):
+                self.push({"type": "read", "profile": r.ref(msg["profile"]), "at": msg["at"]})
         elif kind == "owner_input":
             r.owner = msg
             self.push({"type": "owner_input", **self.owner(self.app["owner_input"].snapshot())})

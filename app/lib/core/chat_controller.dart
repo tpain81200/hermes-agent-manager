@@ -175,9 +175,16 @@ class ChatController extends ChangeNotifier {
     attached = false;
     if (socket.connected.value) {
       _watch();
-      if (loaded) unawaited(_fetchNew());
+      cameBack();
     }
     _changed();
+  }
+
+  /// After a lost connection or a pause in the background: what happened in the meantime.
+  void cameBack() {
+    if (!loaded || _down) return;
+    unawaited(_fetchNew());
+    loadSubagents(now: true);
   }
 
   // Without rows we ask for the newest ones over REST, so the socket only has to send what comes after.
@@ -226,15 +233,23 @@ class ChatController extends ChangeNotifier {
     _changed();
   }
 
-  /// The helpers of this conversation; again every few seconds while one is working.
+  int _subsTurn = 0;
+
+  /// How long to wait before asking about the helpers again. Shorter in tests.
+  static Duration subagentPause = const Duration(seconds: 5);
+
+  /// The helpers of this conversation; again every few seconds while one is working, also when the server did not answer.
   void loadSubagents({bool now = false}) {
+    if (_down || meta['source'] == 'subagent' || (!now && (_subsSoon?.isActive ?? false))) return;
     _subsSoon?.cancel();
-    if (_down || meta['source'] == 'subagent') return;
-    _subsSoon = Timer(Duration(seconds: now ? 0 : 5), () async {
+    _subsSoon = Timer(now ? Duration.zero : subagentPause, () async {
+      final turn = ++_subsTurn;
       try {
         final j = await api.get('/api/hermes/subagents', {'profile': profile, 'id': sessionId});
+        if (turn != _subsTurn) return; // a newer answer counts
         subagents = asMaps(j['subagents']);
       } on ApiException {
+        if (turn == _subsTurn && subagentsRunning > 0) loadSubagents();
         return;
       }
       _changed();
@@ -278,7 +293,19 @@ class ChatController extends ChangeNotifier {
   }
 
   /// For a conversation the server does not follow, like a running helper.
-  Future<void> catchUp() => loaded ? _fetchNew() : ensureLoaded();
+  Future<void> catchUp() async {
+    if (!loaded) return ensureLoaded();
+    await _fetchNew();
+    // Is it still at work?
+    try {
+      final info = await api.get('/api/hermes/session', {'profile': profile, 'id': sessionId});
+      meta = info;
+      canSend = info['can_send'] != false && info['ended_at'] == null;
+      _changed();
+    } on ApiException {
+      // The next round.
+    }
+  }
 
   Future<void> _fetchNew() async {
     try {
@@ -427,7 +454,7 @@ class ChatController extends ChangeNotifier {
           });
         });
     }
-    if (type.startsWith('subagent.')) loadSubagents();
+    if (type.startsWith('subagent.')) loadSubagents(now: type == 'subagent.complete');
     if (!_events.isClosed) _events.add((type: type, payload: p));
   }
 

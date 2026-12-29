@@ -53,7 +53,7 @@ Authorization: Bearer hamt_...
 
 ```json
 {
-  "app": "hermes-agent-manager", "version": "0.2.0", "api": 1,
+  "app": "hermes-agent-manager", "version": "0.3.0", "api": 1,
   "name": "Hermes",
   "agents": [
     {"id": "default", "label": "Hermes", "picture": "",
@@ -89,6 +89,7 @@ Authorization: Bearer hamt_...
 | `POST /api/chat/attach {"profile", "session_id", "filename", "data_b64"}` | stage an image (10 MB): returns `handle` for `send` |
 | `POST /api/chat/document {"profile", "filename", "data_b64"}` | save a document (25 MB): returns `note`; add that line to the message text |
 | `POST /api/chat/voice {"profile", "session_id", "mime", "data_b64", "duration"?}` | voice note: speech to text, then sent as a message |
+| `POST /api/chat/read {"profile", "session_id", "at"?}` | an agent's main conversation was read, up to the message of time `at` (its `ts`; now, when left out). Every device gets `read` |
 | `GET /api/media/row?profile=&session=&id=&i=` | an attachment of a stored message (`410`: no longer kept) |
 | `GET /api/voice/file/<id>` | audio of a voice note or a spoken reply |
 | `POST /api/hermes/session/rename {"profile", "id", "title", "confirm": true}` | rename |
@@ -96,8 +97,8 @@ Authorization: Bearer hamt_...
 | `POST /api/hermes/session/unarchive {"profile", "id"}` | bring back an archived conversation; it is pinned in Hermes, so the daily sweep leaves it |
 
 Useful session fields: `id, profile, source, title, preview, last_at, message_count, ended_at, chat_pinned, turn_running,
-machine` (scheduled run, hide by default), `parent_session_id` (a sub-agent when `source` is `subagent`), `last_message`
-(only on pinned rows).
+machine` (scheduled run, hide by default), `parent_session_id` (a sub-agent when `source` is `subagent`), `last_message` and
+`read_at` (only on pinned rows). It is unread when `last_message` is the agent's and its `ts` is after `read_at`.
 
 A question that Hermes asks a chat app only in words arrives as a normal `approval` card with a `prompt_id` that begins with `words:`.
 A file an agent sent is a `media` item of kind `file`; `GET /api/media/row` gives it with its name.
@@ -144,6 +145,7 @@ Wait for a `watch` message with `"attached": true` before sending. Every request
 | `voice` | `profile, session_id, row_id, voice`: a spoken reply to a voice note is ready |
 | `routes` | an agent's main conversation changed: load `/api/bootstrap` again |
 | `sessions_changed` | load the session list again |
+| `read` | `profile, at`: its main conversation was read up to then, on any device |
 | `settings` | names, voices or agents changed: load `/api/bootstrap` again |
 | `news` | `notice`: a new message, a question or a finished job, see below |
 | `servers` | `servers`: the state of an added server changed |

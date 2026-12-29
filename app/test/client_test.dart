@@ -6,6 +6,7 @@ import 'package:hermes_agent_manager/core/api.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/core/chat_controller.dart';
 import 'package:hermes_agent_manager/core/gate.dart';
+import 'package:hermes_agent_manager/core/models.dart';
 
 import 'support/fake_server.dart';
 import 'support/fakes.dart';
@@ -126,6 +127,87 @@ void main() {
       final body = server.posts['/api/chat/voice']!.single;
       expect(body['mime'], 'audio/wav');
       await until(() => c.outgoing.isEmpty && c.rows.any((r) => r.voice != null));
+    });
+
+    group('sub-agents', () {
+      const kid = {'session_id': 'k1', 'subagent_id': 's1', 'status': 'running'};
+      setUp(() {
+        ChatController.subagentPause = const Duration(milliseconds: 40);
+        server.helpers = [kid];
+      });
+      void done() => server.helpers = [
+        {...kid, 'status': 'finished'},
+      ];
+
+      test('a failed request in between does not leave "working" on the screen', () async {
+        final c = await open();
+        await until(() => c.subagentsRunning == 1, what: 'the helper');
+        server.helpersFail = true;
+        final asked = server.helpersAsked;
+        await until(() => server.helpersAsked > asked + 1, what: 'asking on');
+        done();
+        server.helpersFail = false;
+        await until(() => c.subagentsRunning == 0, what: 'its end');
+        final after = server.helpersAsked;
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+        expect(server.helpersAsked, after); // nothing left to ask about
+      });
+
+      test('its end counts at once, although another one keeps talking', () async {
+        ChatController.subagentPause = const Duration(seconds: 30);
+        final c = await open();
+        await until(() => c.subagentsRunning == 1);
+        done();
+        void tell(String type) => server.push({
+          'type': 'event',
+          'profile': 'atlas',
+          'session_id': 'chat-atlas',
+          'event': {'type': type, 'payload': <String, Object>{}},
+        });
+        tell('subagent.complete');
+        tell('subagent.tool');
+        await until(() => c.subagentsRunning == 0, what: 'its end');
+      });
+
+      for (final how in ['a new connection', 'coming back to the app']) {
+        test('$how asks again', () async {
+          ChatController.subagentPause = const Duration(seconds: 30);
+          final c = await open();
+          await until(() => c.subagentsRunning == 1);
+          done();
+          how == 'a new connection' ? await server.sockets.single.close() : app.resumed();
+          await until(() => c.subagentsRunning == 0, what: 'its end');
+        });
+      }
+    });
+
+    test('read state: kept by the server, told to every device, also with an older server', () async {
+      await open();
+      Session main() => app.sessions.firstWhere((s) => s.profile == 'atlas' && s.pinned);
+      expect(app.unread(main()), isFalse);
+      Future<void> news(num at, {String role = 'assistant'}) async {
+        server.rows['chat-atlas']!.add({'id': 60 + at.toInt() % 100, 'role': role, 'kind': role, 'text': 'At $at', 'ts': at});
+        await app.loadSessions();
+      }
+
+      await news(1767250010.0);
+      expect(app.unread(main()), isTrue);
+      server.push({'type': 'read', 'profile': 'atlas', 'at': 1767250010.0}); // read on another device
+      await until(() => !app.unread(main()), what: 'the other device');
+      await news(1767250020.0, role: 'user');
+      expect(app.unread(main()), isFalse); // own words
+      await news(1767250030.0);
+      app.markRead('atlas', 'other', 1767250030.0);
+      expect(app.unread(main()), isTrue); // that is not the main conversation
+      app.markRead('atlas', 'chat-atlas', 1767250030.0);
+      expect(app.unread(main()), isFalse);
+      await until(() => server.readAt['atlas'] == 1767250030.0, what: 'the server');
+      server.keepsRead = false;
+      await news(1767250040.0);
+      expect(app.unread(main()), isTrue);
+      app.markRead('atlas', 'chat-atlas', 1767250040.0);
+      await until(() => server.posts['/api/chat/read']!.length == 2);
+      expect(app.unread(main()), isFalse);
     });
 
     test('after a lost connection it reconnects, watches again and catches up', () async {

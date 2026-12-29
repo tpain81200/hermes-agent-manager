@@ -104,6 +104,7 @@ class _ClaudePaneState extends State<ClaudePane> with Every {
     if (!_agentView) {
       _sub = _app.socket.messages.listen(_onMessage);
       _app.ccAttached.addListener(_onAttached);
+      _app.onResumed.addListener(_refreshSubsNow);
       _app.ccAttach(sid).then(_setLive).ignore();
     }
     unawaited(_load());
@@ -120,6 +121,7 @@ class _ClaudePaneState extends State<ClaudePane> with Every {
     _subsSoon?.cancel();
     if (!_agentView) {
       _app.ccAttached.removeListener(_onAttached);
+      _app.onResumed.removeListener(_refreshSubsNow);
       _app.ccDetach(sid);
     }
     _changed.dispose();
@@ -177,7 +179,9 @@ class _ClaudePaneState extends State<ClaudePane> with Every {
 
   void _onAttached() {
     final a = _app.ccAttached.value;
-    if (a != null && a.$1 == sid) _setLive(a.$2);
+    if (a == null || a.$1 != sid) return;
+    _setLive(a.$2);
+    _refreshSubsNow();
   }
 
   void _setLive(Json st) {
@@ -1160,12 +1164,15 @@ class _ClaudePaneState extends State<ClaudePane> with Every {
 
   // ------------------------------------------------------------------------------------------ sub-agents
 
+  void _refreshSubsNow() => _refreshSubs(now: true);
+
   void _refreshSubs({bool now = false}) {
     _subsSoon?.cancel();
     _subsSoon = Timer(Duration(seconds: now ? 0 : 4), () async {
       try {
         _subs = asMaps((await _app.api.get('/api/claude/subagents', {'id': sid}))['subagents']);
       } on ApiException {
+        if (mounted && (_drawer || _count.$2 > 0)) _refreshSubs(); // it asks on until it knows
         return;
       }
       _redraw();
