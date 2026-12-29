@@ -115,9 +115,14 @@ class HermesStore:
                 if not include_a2a:
                     conds.append(f"COALESCE(source,'') != '{A2A_SOURCE}'")
                 where = f"WHERE {' AND '.join(conds)}" if conds else ""
-                rows = con.execute(
-                    f"SELECT {', '.join(cols)} FROM sessions {where} "
-                    f"ORDER BY COALESCE(last_activity_at, started_at) DESC LIMIT ?", (limit,)).fetchall()
+                order = "ORDER BY COALESCE(last_activity_at, started_at) DESC LIMIT ?"
+                if "archived" in cols:  # their own limit: a pile of archived ones must not push current ones off the list
+                    rows = [r for flag in (0, 1) for r in con.execute(
+                        f"SELECT {', '.join(cols)} FROM sessions {where} {'AND' if where else 'WHERE'} "
+                        f"COALESCE(archived,0)={flag} {order}", (limit,))]
+                    rows.sort(key=lambda r: r["last_activity_at"] or r["started_at"] or 0, reverse=True)
+                else:
+                    rows = con.execute(f"SELECT {', '.join(cols)} FROM sessions {where} {order}", (limit,)).fetchall()
                 previews = {}
                 ids = [r["id"] for r in rows]
                 if ids:

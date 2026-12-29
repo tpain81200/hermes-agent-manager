@@ -83,7 +83,7 @@ It prints a link. Open it, choose your password, and you land in **Settings**. M
 | Voice | Search Fish Audio's voices, or download a free local one. It counts everywhere: Live calls and the voice notes agents send in Signal, Slack, Telegram and so on. Each agent can have its own; the others use the default |
 | Speak with | Automatic (Fish Audio, with the local voice as backup) or local only |
 | Speech to text | The Whisper model Hermes uses, from `tiny` to `large-v3` |
-| Assistant, agents | Names, order, hidden agents, main chat app |
+| Assistant, agents | Names, order, hidden agents, main chat app, archiving of finished sub-agent chats after a day (on unless turned off) |
 | Server, password | Web addresses, password, signed-in browsers and apps |
 
 A key and voice already set up in Hermes are used until you choose something here.
@@ -97,7 +97,7 @@ A key and voice already set up in Hermes are used until you choose something her
 | `app/` | The Flutter app for phones and computers, with the same pages as the web app |
 | `tools/` | `ask-owner`, the helper agents use for private requests |
 | `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
-| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [the app as your only chat app](docs/PLATFORM.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [the app as your only chat app](docs/PLATFORM.md), [iPhone push and CarPlay, not built](docs/IOS-PUSH.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
 
 ## Limits
 

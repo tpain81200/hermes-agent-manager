@@ -388,6 +388,13 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Brings a chat back that is archived in Hermes (by the daily sweep, or anywhere else).
+  Future<void> unarchive(String profile, String id) async {
+    await api.post('/api/hermes/session/unarchive', {'profile': profile, 'id': id});
+    if (marked('archived', 'hermes:$profile:$id')) await mark('archived', 'hermes:$profile:$id', false);
+    await loadSessions();
+  }
+
   // ------------------------------------------------------------------------------------------ Claude Code
 
   /// Names this app to the server, so that only one place drives a session at a time.

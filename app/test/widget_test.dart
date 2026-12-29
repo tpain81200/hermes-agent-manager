@@ -212,6 +212,28 @@ void main() {
     await finish(t);
   });
 
+  Finder button(String label) => find.byWidgetPredicate((w) => w is IconBtn && w.label == label);
+
+  testWidgets('old sub-agent chats: the setting is on, and an archived one is brought back', (t) async {
+    await launch(t, size: const Size(1280, 800));
+    app.router.go('settings');
+    final toggle = find.byWidgetPredicate((w) => w is Toggle && w.label == 'Archive sub-agent chats after a day');
+    await settle(t, () => toggle.evaluate().isNotEmpty, 'the setting');
+    expect(t.widget<Toggle>(toggle).on, isTrue);
+    await press(t, toggle);
+    await settle(t, () => !server.archiveHelpers, 'it is off');
+
+    app.router.go('chats');
+    await settle(t, () => find.text('ARCHIVED').evaluate().isNotEmpty, 'the archived ones');
+    await press(t, button('Expand'));
+    await settle(t, () => find.text('Old helper').evaluate().isNotEmpty, 'the archived helper');
+    await press(t, find.text('Old helper'));
+    await settle(t, () => find.text('This chat is archived.').evaluate().isNotEmpty, 'the notice in the chat');
+    await press(t, find.text('Unarchive'));
+    await settle(t, () => !server.helperArchived && find.text('ARCHIVED').evaluate().isEmpty, 'it is back');
+    await finish(t);
+  });
+
   testWidgets('settings: store a Fish Audio key; it is not shown again', (t) async {
     await launch(t);
     app.router.go('settings');

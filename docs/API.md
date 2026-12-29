@@ -92,6 +92,7 @@ Authorization: Bearer hamt_...
 | `GET /api/media/row?profile=&session=&id=&i=` | an attachment of a stored message (`410`: no longer kept) |
 | `GET /api/voice/file/<id>` | audio of a voice note or a spoken reply |
 | `POST /api/hermes/session/rename {"profile", "id", "title", "confirm": true}` | rename |
+| `POST /api/hermes/session/unarchive {"profile", "id"}` | bring back an archived conversation; it is pinned in Hermes, so the daily sweep leaves it |
 
 Useful session fields: `id, profile, source, title, preview, last_at, message_count, ended_at, chat_pinned, turn_running,
 machine` (scheduled run, hide by default), `parent_session_id` (a sub-agent when `source` is `subagent`), `last_message`
@@ -200,7 +201,7 @@ Rules: while `state.prompts` or a private request is open, do not send speech. T
 
 ```json
 {
-  "name": "Hermes", "timezone": "America/New_York", "platform": "auto", "public_hosts": [],
+  "name": "Hermes", "timezone": "America/New_York", "platform": "auto", "public_hosts": [], "archive_helpers": true,
   "agents": {"default": {"label": "Hermes", "custom_label": "", "hidden": false, "fish_voice": "", "piper_voice": "", "chat": "auto",
                          "everywhere": true, "chats": [{"key": "...", "platform": "telegram", "title": "..."}], "stt_model": "base"}},
   "voice": {"engine": "auto", "fish_model": "s2.1-pro-free", "fish_voice": "", "piper_voice": "",

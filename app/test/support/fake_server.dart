@@ -97,6 +97,7 @@ class FakeServer {
 
   /// Set: the conversations belong to this chat app.
   String? chatSource;
+  bool archiveHelpers = true, helperArchived = true;
   int gateStops = 0, gateRound = 1;
 
   Future<void> _gatePage(HttpRequest r, HttpResponse res) async {
@@ -269,7 +270,11 @@ class FakeServer {
           return json({'ok': fishKey.startsWith('good'), 'error': 'key refused', 'ms': 200});
         case '/api/settings/speaking':
           return json(_settings());
+        case '/api/hermes/session/unarchive':
+          helperArchived = false;
+          return json({'ok': true});
         case '/api/settings':
+          if (body['archive_helpers'] is bool) archiveHelpers = body['archive_helpers'] as bool;
           final v = body['voice'];
           if (v is Map && v['fish_voice'] is String) fishVoice = v['fish_voice'] as String;
           final own = body['agents'];
@@ -339,6 +344,17 @@ class FakeServer {
               'ended_at': 1767150009.0,
             },
             {
+              'id': 'helper-1',
+              'profile': 'atlas',
+              'source': 'subagent',
+              'parent_session_id': 'old-1',
+              'title': 'Old helper',
+              'last_at': 1767100000.0,
+              'message_count': 2,
+              'ended_at': 1767100009.0,
+              'archived': helperArchived ? 1 : 0,
+            },
+            {
               'id': 'run-1',
               'profile': 'atlas',
               'source': 'cron',
@@ -355,6 +371,7 @@ class FakeServer {
         return json({
           'id': id,
           'title': 'Main chat',
+          if (id == 'helper-1') 'archived': helperArchived ? 1 : 0,
           'can_send': id != 'old-1',
           'routed': false,
           'chat_platform': chatSource != null, // by default an ordinary conversation, not one of a chat app
@@ -421,6 +438,7 @@ class FakeServer {
 
   J _settings() => {
     'name': 'Demo',
+    'archive_helpers': archiveHelpers,
     'agents': {
       for (final a in _agents.entries)
         a.key: {'label': a.value, 'fish_voice': ownVoice[a.key] ?? '', 'everywhere': everywhere},

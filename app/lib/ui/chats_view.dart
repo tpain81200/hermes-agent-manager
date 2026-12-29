@@ -81,7 +81,9 @@ class _ChatsListState extends State<ChatsList> with Every {
   List<Session>? _all;
 
   T _get<T>(String k, T other) => _app.prefs.get(k, other);
-  void _set(String k, Object? v) => setState(() => _app.prefs.set(k, v));
+  void _set(String k, Object? v) => setState(() {
+    _app.prefs.set(k, v);
+  });
 
   @override
   void initState() {
@@ -140,7 +142,8 @@ class _ChatsListState extends State<ChatsList> with Every {
 
   String _key(Session s) => '${s.profile}:${s.id}';
   String? _parent(Session s) => s.raw['parent_session_id'] as String?;
-  bool _archived(Session s) => _app.marked('archived', 'hermes:${_key(s)}') || s.raw['archived'] == true;
+  bool _archived(Session s) =>
+      _app.marked('archived', 'hermes:${_key(s)}') || s.raw['archived'] == 1 || s.raw['archived'] == true;
 
   @override
   Widget build(BuildContext context) {
@@ -170,7 +173,7 @@ class _ChatsListState extends State<ChatsList> with Every {
     final kids = <String, List<Session>>{};
     rows = rows.where((s) {
       final up = '${s.profile}:${_parent(s)}';
-      if (s.source != 'subagent' || _parent(s) == null || !present.contains(up)) return true;
+      if (s.source != 'subagent' || _archived(s) || _parent(s) == null || !present.contains(up)) return true;
       kids.putIfAbsent(up, () => []).add(s);
       return false;
     }).toList();
@@ -469,7 +472,7 @@ class _ChatsListState extends State<ChatsList> with Every {
   }
 
   Widget _item(AppState app, Session s, String? sel, bool showProfile, Map<String, Session> byKey) {
-    final key = 'hermes:${_key(s)}', pinned = app.marked('pins', key), arch = app.marked('archived', key);
+    final key = 'hermes:${_key(s)}', pinned = app.marked('pins', key), arch = _archived(s);
     final job = asMap(s.raw['cron_job']), model = asText(s.raw['model']);
     final up = byKey['${s.profile}:${_parent(s)}'];
     return Item(
@@ -519,7 +522,11 @@ class _ChatsListState extends State<ChatsList> with Every {
           arch ? 'restore' : 'archive',
           arch ? 'Unarchive' : 'Archive',
           sm: true,
-          onTap: () => attempt(() => app.mark('archived', key, !arch)),
+          onTap: () => attempt(
+            () => s.raw['archived'] == 1 || s.raw['archived'] == true
+                ? app.unarchive(s.profile, s.id)
+                : app.mark('archived', key, !arch),
+          ),
         ),
       ],
     );

@@ -386,6 +386,18 @@ class _SettingsViewState extends State<SettingsView> {
           ),
         ],
       ),
+      if (s['archive_helpers'] is bool)
+        SetRow(
+          'Archive sub-agent chats after a day',
+          text: 'Finished helper chats move to Archived in Chats. Nothing is deleted, and you can bring any of them back.',
+          children: [
+            Toggle(
+              s['archive_helpers'] == true,
+              label: 'Archive sub-agent chats after a day',
+              onChanged: (v) => _save({'archive_helpers': v}),
+            ),
+          ],
+        ),
     ];
   }
 

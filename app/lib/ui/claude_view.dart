@@ -82,7 +82,9 @@ class _ClaudeListState extends State<ClaudeList> with Every {
   }
 
   T _get<T>(String k, T other) => _app.prefs.get(k, other);
-  void _set(String k, Object? v) => setState(() => _app.prefs.set(k, v));
+  void _set(String k, Object? v) => setState(() {
+    _app.prefs.set(k, v);
+  });
 
   Future<void> _new() async {
     final sid = await showBox<String>(context, (_) => const _NewSession());

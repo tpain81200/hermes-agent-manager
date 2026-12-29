@@ -569,6 +569,28 @@ class _ChatPaneState extends State<ChatPane> with Every {
         ),
       );
     }
+    if (m['archived'] == 1 || m['archived'] == true) {
+      add(
+        'archived',
+        widget.sid,
+        (_) => Notice(
+          'warn',
+          'archive',
+          'This chat is archived.',
+          margin: const EdgeInsets.only(bottom: 12),
+          action: Btn(
+            'Unarchive',
+            sm: true,
+            onTap: () => unawaited(
+              attempt(() async {
+                await _app.unarchive(widget.profile, widget.sid);
+                await chat.reload();
+              }),
+            ),
+          ),
+        ),
+      );
+    }
     final now = asText(m['routed_session_id']);
     if (_isChat && m['chat_type'] == 'dm' && m['routed'] != true && now.isNotEmpty) {
       add(

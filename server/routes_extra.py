@@ -698,6 +698,26 @@ async def hermes_session_delete(request):
 
 
 @_admin
+async def hermes_session_unarchive(request):
+    from . import tidy
+    from .app_platform import PlatformError
+    from .session_admin import SESSION_ID_RE
+    if not config.ALLOW_WRITES:
+        return jerr("changes are disabled on this deployment", 403)
+    body = await _body(request)
+    profile, sid = _profile(body.get("profile")), str(body.get("id") or "")
+    if not SESSION_ID_RE.match(sid) or not await asyncio.to_thread(request.app["store"].session, profile, sid):
+        return jerr("session not found", 404)
+    try:
+        # pinned first, so that the daily sweep cannot take it back in between
+        await asyncio.to_thread(tidy.restore_keeps, profile, sid)
+        await request.app["bridge"].call("session.archive", {"profile": profile, "session_id": sid, "archived": False})
+    except (PlatformError, GatewayError) as exc:
+        return jerr(f"Hermes did not bring it back: {getattr(exc, 'message', exc)}", 502)
+    return web.json_response({"ok": True})
+
+
+@_admin
 async def hermes_session_export(request):
     from . import session_admin
     body = await _body(request)
@@ -761,6 +781,7 @@ def register(app: web.Application):
     r.add_post("/api/hermes/session/rename", hermes_session_rename)
     r.add_post("/api/hermes/session/delete", hermes_session_delete)
     r.add_post("/api/hermes/session/export", hermes_session_export)
+    r.add_post("/api/hermes/session/unarchive", hermes_session_unarchive)
     r.add_post("/api/claude/rename", claude_rename)
     r.add_post("/api/claude/helper", claude_helper)
     r.add_post("/api/claude/delete", claude_delete)

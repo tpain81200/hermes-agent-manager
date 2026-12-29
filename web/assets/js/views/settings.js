@@ -66,7 +66,8 @@ function assistantPart(s, save) {
   return el('div', null, section('Assistant'),
     row('Name', 'Shown at the top, on your main agent and on the installed app.', ...textField('Assistant name', s.name, 'Hermes', v => save({ name: v }))),
     row('Main chat app', 'Which app’s conversation is an agent’s main one. Automatic takes the newest.', select('Main chat app', [['auto', 'Automatic'], ...apps], s.platform, v => save({ platform: v }))),
-    row('Time zone', `Now using ${s.active_timezone}.`, select('Time zone', [['', 'Automatic'], ...zones.map(z => [z, z])], s.timezone, v => save({ timezone: v }))));
+    row('Time zone', `Now using ${s.active_timezone}.`, select('Time zone', [['', 'Automatic'], ...zones.map(z => [z, z])], s.timezone, v => save({ timezone: v }))),
+    row('Archive sub-agent chats after a day', 'Finished helper chats move to Archived in Chats. Nothing is deleted, and you can bring any of them back.', seg([[true, 'On'], [false, 'Off']], s.archive_helpers, v => save({ archive_helpers: v }))));
 }
 
 // ---------------------------------------------------------------------------------------------- voice

@@ -146,7 +146,7 @@ function drawList() {
   const kids = new Map();
   rows = rows.filter(s => {
     const pk = `${s.profile}:${s.parent_session_id}`;
-    if (s.source === 'subagent' && s.parent_session_id && present.has(pk)) {
+    if (s.source === 'subagent' && !s.archived && s.parent_session_id && present.has(pk)) {
       if (!kids.has(pk)) kids.set(pk, []);
       kids.get(pk).push(s);
       return false;
@@ -244,7 +244,7 @@ function agentBusy(a, row) {
 function sessionItem(s, sel) {
   const key = prefKey(s);
   const pinnedNow = !!state.prefs.pins[key];
-  const archivedNow = !!state.prefs.archived[key];
+  const archivedNow = !!state.prefs.archived[key] || !!s.archived; // s.archived: in Hermes itself
   const title = s.title || s.preview || (s.chat_pinned ? 'Main conversation' : s.message_count ? 'Untitled session' : 'Empty session');
   const a = el('a', { class: `item ${sel === `${s.profile}:${s.id}` ? 'selected' : ''}`, href: `#/chats/${s.profile}/${encodeURIComponent(s.id)}`, title: `${title}\n${s.id}` },
     el('span', { class: 'lead' }, el('span', { class: `dot ${sessionDot(s)}` })),
@@ -260,8 +260,22 @@ function sessionItem(s, sel) {
       el('span', { class: 'ell', text: `${num(s.message_count || 0)} msgs${s.model ? ' · ' + s.model : ''}` })),
     el('span', { class: 'hover-actions' },
       actBtn(pinnedNow ? 'Unpin' : 'Pin', 'pin', () => setPref('pins', key, !pinnedNow), pinnedNow),
-      actBtn(archivedNow ? 'Unarchive' : 'Archive', archivedNow ? 'restore' : 'archive', () => setPref('archived', key, !archivedNow))));
+      actBtn(archivedNow ? 'Unarchive' : 'Archive', archivedNow ? 'restore' : 'archive', () => (s.archived ? unarchive(s) : setPref('archived', key, !archivedNow)))));
   return a;
+}
+
+/** Brings a chat back that is archived in Hermes (by the daily sweep, or anywhere else). */
+async function unarchive(s) {
+  try {
+    await api('/api/hermes/session/unarchive', { body: { profile: s.profile, id: s.id } });
+    if (state.prefs.archived[prefKey(s)]) await setPref('archived', prefKey(s), false);
+    s.archived = 0;
+    const row = listData?.sessions.find(x => x.profile === s.profile && x.id === s.id);
+    if (row) row.archived = 0;
+    toast('Brought back', 'ok');
+    drawList();
+    return true;
+  } catch (e) { toast(e.message, 'err'); return false; }
 }
 
 function subTree(parent, children, sel) {
@@ -795,6 +809,11 @@ class ChatView {
     if (m && m.source === 'subagent') {
       const info = m.subagent || {};
       items.push({ key: 'sa', sig: JSON.stringify([info.status, info.summary, info.error, info.goal]), render: () => subagentCard(this.profile, m.parent_session_id, { ...info, session_id: this.sid }, () => this.load(), null, true) });
+    }
+    if (m?.archived) {
+      items.push({ key: 'archived', sig: this.sid, render: () => el('div', { class: 'banner warn', style: { margin: '0 0 12px' } }, icon('archive'),
+        el('div', { style: { flex: 1 } }, 'This chat is archived.'),
+        (() => { const b = el('button', { class: 'btn sm', type: 'button' }, 'Unarchive'); b.addEventListener('click', async () => { if (await unarchive({ profile: this.profile, id: this.sid })) this.load(); }); return b; })()) });
     }
     if (m && m.chat_platform && m.chat_type === 'dm' && !m.routed && m.routed_session_id) {
       items.push({ key: 'detached', sig: m.routed_session_id, render: () => el('div', { class: 'banner warn', style: { margin: '0 0 12px' } }, icon('alert'),

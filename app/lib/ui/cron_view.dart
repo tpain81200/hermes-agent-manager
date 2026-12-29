@@ -56,7 +56,9 @@ class _CronListState extends State<CronList> with Every {
   @override
   Widget build(BuildContext context) {
     final app = context.app, agent = app.prefs.get('cron.agent', 'all');
-    void pick(String id) => setState(() => app.prefs.set('cron.agent', id));
+    void pick(String id) => setState(() {
+      app.prefs.set('cron.agent', id);
+    });
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

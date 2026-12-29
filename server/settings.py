@@ -20,6 +20,7 @@ FISH_VOICE_RE = re.compile(r"^[0-9a-f]{32}$")
 PIPER_VOICE_RE = re.compile(r"^[a-z]{2,3}_[A-Z]{2}-[A-Za-z0-9_]{1,40}-(x_low|low|medium|high)$")
 TZ_RE = re.compile(r"^[A-Za-z0-9_+-]{1,40}(/[A-Za-z0-9_+-]{1,40}){0,2}$")
 DEFAULTS = {"name": DEFAULT_NAME, "timezone": "", "platform": "auto", "public_hosts": [], "order": [], "agents": {},
+            "archive_helpers": True,
             "voice": {"engine": "auto", "fish_model": FISH_MODELS[0], "fish_voice": "", "piper_voice": ""}}
 REF_RE = re.compile(r"^(s[0-9a-f]{8})~([a-z0-9][a-z0-9_-]{0,63})$")  # an agent of an added server (server/servers.py)
 AGENT_KEYS = ("label", "hidden", "fish_voice", "piper_voice", "chat")
@@ -160,7 +161,12 @@ def _merge(cur: dict, patch: dict, strict: bool = True) -> None:
             _agent(a, new)
             cur["agents"][p] = a
 
-    known = {f.__name__: f for f in (name, timezone, platform, public_hosts, order, voice, agents)}
+    def archive_helpers(v):
+        if not isinstance(v, bool):
+            raise SettingsError("that must be on or off")
+        cur["archive_helpers"] = v
+
+    known = {f.__name__: f for f in (name, timezone, platform, public_hosts, order, voice, agents, archive_helpers)}
     for k, v in patch.items():
         if k not in known:
             if strict:
