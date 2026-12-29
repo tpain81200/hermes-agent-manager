@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 from . import app_platform as ap
-from . import config, platforms
+from . import config, platforms, settings
 from .fsutil import atomic_write
 from .manage import load_config
 
@@ -322,7 +322,19 @@ def move(profile: str, source: str) -> dict:
     ap.turn_on(profile)
     if isinstance(was["toolset"], list):
         ap._hermes(profile, "config", "set", f"platform_toolsets.{ap.NAME}", json.dumps(was["toolset"]))
+    _point_app(profile, (source, old_key), (ap.NAME, new))
     return was
+
+
+def _point_app(profile: str, old: tuple[str, str], new: tuple[str, str]) -> None:
+    """The app's own settings: which chat app is the main one, and a conversation pinned as an agent's main one."""
+    cur, patch = settings.load(), {}
+    if cur.get("platform") == old[0]:
+        patch["platform"] = new[0]
+    if (cur.get("agents", {}).get(profile) or {}).get("chat") == old[1]:
+        patch["agents"] = {profile: {"chat": new[1]}}
+    if patch:
+        settings.save(patch)
 
 
 def undo(profile: str) -> None:
@@ -367,6 +379,7 @@ def undo(profile: str) -> None:
         ap._hermes(profile, "config", "unset", f"platform_toolsets.{ap.NAME}")
     ap.turn_off(profile)
     _edit_env(profile, lambda t: env_back(t, source))
+    _point_app(profile, (ap.NAME, new), (source, old_key))
     rec.pop(profile)
     atomic_write(record_path(), json.dumps(rec), mode=0o600)
 

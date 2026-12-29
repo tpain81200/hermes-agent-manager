@@ -362,3 +362,13 @@ class MoveTests(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_app_settings_follow_the_conversation(self):
+        from server import settings
+        old, new = "agent:main:signal:dm:x", "agent:main:ham:dm:owner"
+        settings.save({"platform": "signal"})
+        with mock.patch.object(settings, "load", return_value={"platform": "signal", "agents": {"default": {"chat": old}}}), \
+                mock.patch.object(settings, "save") as save:
+            pm._point_app("default", ("signal", old), ("ham", new))
+        save.assert_called_once_with({"platform": "ham", "agents": {"default": {"chat": new}}})
+
