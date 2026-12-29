@@ -570,7 +570,7 @@ class ChatView {
     const m = this.meta;
     if (!m) return 'Loading…';
     if (m.ended_at) return `This session ended${m.end_reason ? ` (${m.end_reason.replace(/_/g, ' ')})` : ''}. It’s read-only.`;
-    if (!m.can_send) return `${platformLabel(m.source)}${m.chat_platform ? ' group' : ''} sessions are read-only here.`;
+    if (!m.can_send) return m.chat_platform && platformLabel(m.source) === 'App' ? 'This conversation is read-only here.' : `${platformLabel(m.source)}${m.chat_platform ? ' group' : ''} sessions are read-only here.`;
     if (m.chat_platform && !m.routed && !this.allowDetachedSend) return 'detached';
     if (!hermesUp(this.profile)) {
       const far = state.boot?.profiles?.find(p => p.id === this.profile)?.server;
@@ -596,7 +596,10 @@ class ChatView {
     clear(this.subEl);
     if (isChat) {
       this.subEl.append(el('span', { class: 'tag chatapp' }, icon('bubble'), plat.toLowerCase()));
-      this.subEl.append(el('span', { text: m.main ? `Same live conversation as your ${plat} chat` : m.chat_type !== 'dm' ? `${plat} group (read-only here)` : m.routed ? `Another open ${plat} chat` : `Earlier ${plat} conversation (no longer the active chat)` }));
+      const own = plat === 'App'; // the app's own conversations are not another app's
+      const where = own ? (m.main ? '' : m.routed ? 'Another open conversation' : 'Earlier conversation (no longer the active one)')
+        : m.main ? `Same live conversation as your ${plat} chat` : m.chat_type !== 'dm' ? `${plat} group (read-only here)` : m.routed ? `Another open ${plat} chat` : `Earlier ${plat} conversation (no longer the active chat)`;
+      if (where) this.subEl.append(el('span', { text: where }));
     } else {
       this.subEl.append(el('span', { class: `tag ${m.source === 'cron' ? 'cron' : ''}`, text: (platformLabel(m.source)).toLowerCase() }));
       if (m.source === 'cron' && m.cron_job) {
@@ -679,7 +682,7 @@ class ChatView {
     add('Profile', `${profLabel(this.profile)} (${this.profile})`);
     add('Session id', this.sid);
     add('Platform', `${m.source}${m.chat_type ? ' · ' + m.chat_type : ''}`);
-    add('Gateway route', m.chat_platform ? (m.routed ? `active ${platformLabel(m.source)} conversation` : `not routed (active: ${m.routed_session_id || 'none'})`) : 'local / n.a.');
+    add('Gateway route', m.chat_platform ? (m.routed ? (platformLabel(m.source) === 'App' ? 'active conversation' : `active ${platformLabel(m.source)} conversation`) : `not routed (active: ${m.routed_session_id || 'none'})`) : 'local / n.a.');
     add('Attached', this.watch?.attached ? `yes (lineage root ${this.watch.session_id || this.sid})` : 'no');
     add('Model', m.model);
     add('Messages', num(m.message_count));
@@ -795,10 +798,10 @@ class ChatView {
     }
     if (m && m.chat_platform && m.chat_type === 'dm' && !m.routed && m.routed_session_id) {
       items.push({ key: 'detached', sig: m.routed_session_id, render: () => el('div', { class: 'banner warn', style: { margin: '0 0 12px' } }, icon('alert'),
-        el('div', null, `This is an earlier ${platformLabel(m.source)} conversation. That chat now continues in `, el('a', { href: `#/chats/${this.profile}/${encodeURIComponent(m.routed_session_id)}`, text: 'the current conversation' }), '.')) });
+        el('div', null, platformLabel(m.source) === 'App' ? 'This is an earlier conversation. It now continues in ' : `This is an earlier ${platformLabel(m.source)} conversation. That chat now continues in `, el('a', { href: `#/chats/${this.profile}/${encodeURIComponent(m.routed_session_id)}`, text: 'the current conversation' }), '.')) });
     }
     if (!this.rows.length && !this.stream && !this.optimistic.length) {
-      items.push({ key: 'empty', sig: m?.source || '', render: () => emptyState('chat', 'No messages yet', m?.chat_platform ? `Say something. It goes into the same conversation as your ${platformLabel(m.source)} chat, and the reply arrives on both.` : m?.can_send ? 'Say something, or tap Live to talk.' : 'This session has no messages.') });
+      items.push({ key: 'empty', sig: m?.source || '', render: () => emptyState('chat', 'No messages yet', m?.chat_platform && platformLabel(m.source) !== 'App' ? `Say something. It goes into the same conversation as your ${platformLabel(m.source)} chat, and the reply arrives on both.` : m?.can_send ? 'Say something, or tap Live to talk.' : 'This session has no messages.') });
     }
     let prevTs = null;
     for (const t of groupTurns(this.rows)) {
@@ -885,7 +888,7 @@ class ChatView {
     else {
       if (r.steer) stamp.append(el('span', { class: 'tag amber', text: 'steer' }));
       // Origin tag (cheap): rows submitted through an app carry a submission id; the rest arrived in the chat app.
-      if (this.meta?.chat_platform) { const plat = platformLabel(this.meta.source); stamp.append(r.meta?.via_app ? el('span', { class: 'via', title: `Sent from an app (the reply also goes to ${plat})` }, icon('chat'), 'app') : el('span', { class: 'via', title: `Received on ${plat}` }, icon('bubble'), plat)); }
+      if (this.meta?.chat_platform && platformLabel(this.meta.source) !== 'App') { const plat = platformLabel(this.meta.source); stamp.append(r.meta?.via_app ? el('span', { class: 'via', title: `Sent from an app (the reply also goes to ${plat})` }, icon('chat'), 'app') : el('span', { class: 'via', title: `Received on ${plat}` }, icon('bubble'), plat)); }
       stamp.append(el('span', { title: fullStamp(r.ts), text: timeOfDay(r.ts) }));
     }
     const tools = el('span', { class: 'tools-row' }, copyButton(() => r.text || ''));
@@ -1139,7 +1142,7 @@ class ChatView {
     else if (reason === 'detached') {
       const b = el('button', { class: 'btn sm', type: 'button' }, 'Continue here anyway');
       b.addEventListener('click', () => { this.allowDetachedSend = true; live.watch(this.profile, this.sid, this.rows.at(-1)?.id || 1); this.renderFooter(); });
-      f.banner.append(el('div', { class: 'banner warn', style: { maxWidth: '820px', margin: '0 auto' } }, icon('alert'), el('div', { style: { flex: 1 } }, `This conversation is no longer your active ${platformLabel(this.meta.source)} chat, so replies would only appear here.`), b));
+      f.banner.append(el('div', { class: 'banner warn', style: { maxWidth: '820px', margin: '0 auto' } }, icon('alert'), el('div', { style: { flex: 1 } }, platformLabel(this.meta.source) === 'App' ? 'This is no longer your active conversation.' : `This conversation is no longer your active ${platformLabel(this.meta.source)} chat, so replies would only appear here.`), b));
     } else if (!showComposer) {
       f.banner.append(el('div', { class: 'banner', style: { maxWidth: '820px', margin: '0 auto' } }, icon(this.meta ? 'eye' : 'clock'), el('div', { text: reason })));
     }
@@ -1148,9 +1151,13 @@ class ChatView {
     const ph = running ? 'Agent is working. Enter queues, Send now steers it in…' : `Message ${profLabel(this.profile)}…`;
     if (this.textarea.placeholder !== ph) this.textarea.placeholder = ph;
     const isChat = !!this.meta?.chat_platform, plat = platformLabel(this.meta?.source);
-    const hintSig = `${reason}|${isChat}`;
-    if (hintSig !== this._hintSig) this._hintSig = hintSig, clear(this.hintEl).append(reason ? el('span', { class: 'spinner' }) : icon(isChat ? 'bubble' : 'info'),
-      el('span', { text: reason || (isChat ? `Goes into the ${plat} conversation · the reply arrives here and on ${plat}` : 'Sends into this Hermes session') }));
+    const ownApp = isChat && plat === 'App'; // the app's own conversations need no line saying where they go
+    const hintSig = `${reason}|${isChat}|${plat}`;
+    if (hintSig !== this._hintSig) {
+      this._hintSig = hintSig; clear(this.hintEl);
+      if (reason || !ownApp) this.hintEl.append(reason ? el('span', { class: 'spinner' }) : icon(isChat ? 'bubble' : 'info'),
+        el('span', { text: reason || (isChat ? `Part of your ${plat} chat · replies arrive here and in ${plat}` : 'Sends into this Hermes session') }));
+    }
     const chipSig = this.attachments.map(a => `${a.kind || 'image'}:${a.name}:${a.pending ? 1 : 0}`).join('|');
     if (chipSig !== this._chipSig) this._chipSig = chipSig, clear(this.chipsEl);
     this.chipsEl.style.display = this.attachments.length ? '' : 'none';
@@ -1354,7 +1361,7 @@ class ChatView {
   }
 
   async interrupt() {
-    const ok = await confirmDialog({ title: 'Stop the current turn?', body: `${profLabel(this.profile)} will stop what it is doing in this conversation${this.meta?.chat_platform ? ` (also on ${platformLabel(this.meta.source)})` : ''}.`, confirmLabel: 'Stop', danger: true, iconName: 'stop' });
+    const ok = await confirmDialog({ title: 'Stop the current turn?', body: `${profLabel(this.profile)} will stop what it is doing in this conversation${this.meta?.chat_platform && platformLabel(this.meta.source) !== 'App' ? ` (also on ${platformLabel(this.meta.source)})` : ''}.`, confirmLabel: 'Stop', danger: true, iconName: 'stop' });
     if (!ok) return;
     try { await live.request({ op: 'interrupt', profile: this.profile, session_id: this.sid }); }
     catch (e) { toast(e.message, 'err'); }

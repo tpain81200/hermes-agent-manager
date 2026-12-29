@@ -150,41 +150,46 @@ class _ChatPaneState extends State<ChatPane> with Every {
   bool get _isChat => m['chat_platform'] == true;
   String get _plat => _app.platformLabel(asText(m['source']));
 
+  /// The app's own conversations are not "a chat app" to the person using it.
+  bool get _ownApp => _isChat && _plat == 'App';
+
   @override
   Widget build(BuildContext context) {
     final app = context.app;
-    return ListenableBuilder(
-      listenable: chat,
-      builder: (context, _) {
-        if (chat.loadError != null && !chat.loaded) {
+    return ChatDrop(
+      child: ListenableBuilder(
+        listenable: chat,
+        builder: (context, _) {
+          if (chat.loadError != null && !chat.loaded) {
+            return Column(
+              children: [
+                PaneHead(
+                  title: 'Session unavailable',
+                  onBack: () => context.go(widget.back),
+                  avatar: AgentAvatar(widget.profile),
+                ),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.topCenter,
+                    child: Empty('alert', 'Couldn’t open this session', chat.loadError, top: true),
+                  ),
+                ),
+              ],
+            );
+          }
           return Column(
             children: [
-              PaneHead(
-                title: 'Session unavailable',
-                onBack: () => context.go(widget.back),
-                avatar: AgentAvatar(widget.profile),
-              ),
+              _head(app),
               Expanded(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: Empty('alert', 'Couldn’t open this session', chat.loadError, top: true),
-                ),
+                child: !chat.loaded
+                    ? const Padding(padding: EdgeInsets.all(22), child: SkeletonList(n: 3))
+                    : ThreadScroll(key: _thread, blocks: _blocks(app), growsAbove: chat.loadingMore),
               ),
+              if (chat.loaded) _foot(app),
             ],
           );
-        }
-        return Column(
-          children: [
-            _head(app),
-            Expanded(
-              child: !chat.loaded
-                  ? const Padding(padding: EdgeInsets.all(22), child: SkeletonList(n: 3))
-                  : ThreadScroll(key: _thread, blocks: _blocks(app), growsAbove: chat.loadingMore),
-            ),
-            if (chat.loaded) _foot(app),
-          ],
-        );
-      },
+        },
+      ),
     );
   }
 
@@ -216,7 +221,11 @@ class _ChatPaneState extends State<ChatPane> with Every {
               Tag(_plat, tone: 'chatapp', icon: 'bubble')
             else
               Tag(_plat, tone: m['source'] == 'cron' ? 'cron' : null),
-            if (_isChat)
+            if (_ownApp && m['main'] != true)
+              Ell(
+                m['routed'] == true ? 'Another open conversation' : 'Earlier conversation (no longer the active one)',
+              ),
+            if (_isChat && !_ownApp)
               Ell(
                 m['main'] == true
                     ? 'Same live conversation as your $_plat chat'
@@ -418,7 +427,7 @@ class _ChatPaneState extends State<ChatPane> with Every {
                 !_isChat
                     ? 'local / n.a.'
                     : m['routed'] == true
-                    ? 'active $_plat conversation'
+                    ? (_ownApp ? 'active conversation' : 'active $_plat conversation')
                     : 'not routed (active: ${m['routed_session_id'] ?? 'none'})',
               ),
               ('Attached', chat.attached ? 'yes' : 'no'),
@@ -571,7 +580,9 @@ class _ChatPaneState extends State<ChatPane> with Every {
           '',
           margin: const EdgeInsets.only(bottom: 12),
           child: LinkText(
-            'This is an earlier $_plat conversation. That chat now continues in ',
+            _ownApp
+                ? 'This is an earlier conversation. It now continues in '
+                : 'This is an earlier $_plat conversation. That chat now continues in ',
             'the current conversation',
             'chats/${enc(widget.profile)}/${enc(now)}',
             after: '.',
@@ -613,7 +624,7 @@ class _ChatPaneState extends State<ChatPane> with Every {
         (_) => Empty(
           'chat',
           'No messages yet',
-          _isChat
+          _isChat && !_ownApp
               ? 'Say something. It goes into the same conversation as your $_plat chat, and the reply arrives on both.'
               : m['can_send'] == true
               ? 'Say something, or tap Live to talk.'
@@ -759,7 +770,7 @@ class _ChatPaneState extends State<ChatPane> with Every {
       text: r.text,
       stamp: [
         if (r.steer) const Tag('steer', tone: 'amber'),
-        if (_isChat)
+        if (_isChat && !_ownApp)
           r.viaApp
               ? Via('chat', 'app', tip: 'Sent from an app (the reply also goes to $_plat)')
               : Via('bubble', _plat, tip: 'Received on $_plat'),
@@ -988,7 +999,9 @@ class _ChatPaneState extends State<ChatPane> with Every {
           Notice(
             'warn',
             'alert',
-            'This conversation is no longer your active $_plat chat, so replies would only appear here.',
+            _ownApp
+                ? 'This is no longer your active conversation.'
+                : 'This conversation is no longer your active $_plat chat, so replies would only appear here.',
             action: Btn('Continue here anyway', sm: true, onTap: () => setState(() => chat.allowDetached = true)),
           ),
         if (!off)
@@ -998,8 +1011,10 @@ class _ChatPaneState extends State<ChatPane> with Every {
             hint: chat.running ? 'Agent is working. Enter queues, Send now steers it in…' : 'Message $label…',
             note:
                 why ??
-                (_isChat
-                    ? 'Goes into the $_plat conversation · the reply arrives here and on $_plat'
+                (_ownApp
+                    ? ''
+                    : _isChat
+                    ? 'Part of your $_plat chat · replies arrive here and in $_plat'
                     : 'Sends into this Hermes session'),
             noteIcon: why != null
                 ? null
@@ -1055,7 +1070,7 @@ class _ChatPaneState extends State<ChatPane> with Every {
     if (await confirm(
       context,
       title: 'Stop the current turn?',
-      text: '$label will stop what it is doing in this conversation${_isChat ? ' (also on $_plat)' : ''}.',
+      text: '$label will stop what it is doing in this conversation${_isChat && !_ownApp ? ' (also on $_plat)' : ''}.',
       yes: 'Stop',
       danger: true,
       icon: 'stop',

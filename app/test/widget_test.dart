@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/main.dart';
@@ -158,6 +159,56 @@ void main() {
     expect(server.ops.where((o) => o['op'] == 'respond'), isEmpty);
     await t.tap(find.text('Allow'));
     await settle(t, () => find.textContaining('The check has finished').evaluate().isNotEmpty, 'the result');
+    await finish(t);
+  });
+
+  for (final (source, line) in [
+    ('ham', null),
+    ('telegram', 'Part of your Telegram chat · replies arrive here and in Telegram'),
+  ]) {
+    testWidgets('under the composer of a $source conversation: ${line ?? 'nothing'}', (t) async {
+      await launch(t);
+      server.chatSource = source;
+      app.router.go('chats/atlas');
+      await settle(t, () => find.byKey(const Key('message')).evaluate().isNotEmpty, 'the composer');
+      await t.pump(const Duration(milliseconds: 200));
+      expect(find.textContaining('arrive'), line == null ? findsNothing : findsOneWidget);
+      if (line != null) expect(find.text(line), findsOneWidget);
+      expect(find.text('Sends into this Hermes session'), findsNothing);
+      expect(find.textContaining('App chat'), findsNothing);
+      expect(find.textContaining('App conversation'), findsNothing);
+      await finish(t);
+    });
+  }
+
+  testWidgets('a file dropped anywhere on the open chat is attached', (t) async {
+    await launch(t, size: const Size(1280, 800));
+    app.router.go('chats/atlas');
+    await settle(t, () => find.byKey(const Key('message')).evaluate().isNotEmpty, 'the composer');
+
+    final area = find.byType(DropTarget);
+    expect(area, findsOneWidget);
+    final rect = t.getRect(area);
+    // the whole pane below the app's top bar: head, messages and composer
+    expect(rect.height, greaterThan(700));
+    expect(rect.bottom, 800);
+
+    final target = t.widget<DropTarget>(area);
+    target.onDragEntered!(DropEventDetails(localPosition: Offset.zero, globalPosition: Offset.zero));
+    await t.pump();
+    expect(find.text('Drop to attach'), findsOneWidget);
+    expect(find.text('Images and documents'), findsOneWidget);
+    target.onDragDone!(
+      DropDoneDetails(
+        files: [
+          DropItemFile.fromData(Uint8List.fromList([1, 2, 3]), path: 'shot.png', name: 'shot.png'),
+        ],
+        localPosition: Offset.zero,
+        globalPosition: Offset.zero,
+      ),
+    );
+    await settle(t, () => find.textContaining('shot.png').evaluate().isNotEmpty, 'the attachment');
+    expect(find.text('Drop to attach'), findsNothing);
     await finish(t);
   });
 

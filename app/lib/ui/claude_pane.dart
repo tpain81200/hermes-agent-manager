@@ -295,7 +295,9 @@ class _ClaudePaneState extends State<ClaudePane> with Every {
   // ------------------------------------------------------------------------------------------ build
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ChatDrop(child: _pane(context));
+
+  Widget _pane(BuildContext context) {
     final app = context.app; // running processes arrive here
     final d = _data;
     if (d == null) {

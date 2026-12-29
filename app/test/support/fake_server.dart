@@ -94,6 +94,9 @@ class FakeServer {
 
   /// A reverse proxy's login page in front of everything: the code it wants, or null for none.
   String? gateCode;
+
+  /// Set: the conversations belong to this chat app.
+  String? chatSource;
   int gateStops = 0, gateRound = 1;
 
   Future<void> _gatePage(HttpRequest r, HttpResponse res) async {
@@ -307,7 +310,7 @@ class FakeServer {
               },
           ],
           'servers': _servers(),
-          'platforms': {'telegram': 'Telegram'},
+          'platforms': {'telegram': 'Telegram', 'ham': 'App'},
           'voice': {'ready': true, 'engine': 'fish', 'local': true},
           'bridge': {'connected': true, 'error': null},
         });
@@ -354,7 +357,8 @@ class FakeServer {
           'title': 'Main chat',
           'can_send': id != 'old-1',
           'routed': false,
-          'chat_platform': false, // an ordinary conversation, not one of a chat app
+          'chat_platform': chatSource != null, // by default an ordinary conversation, not one of a chat app
+          if (chatSource != null) ...{'source': chatSource, 'routed': true, 'chat_type': 'dm', 'main': true},
           'ended_at': id == 'old-1' ? 1.0 : null,
         });
       case '/api/hermes/messages':

@@ -285,7 +285,7 @@ async def main():
                 async def chat(profile):
                     await cmd("Page.navigate", url=f"http://127.0.0.1:{port}/#/chats/{profile}")
                     await asyncio.sleep(0.2)
-                    return await until("document.querySelector('.live-btn') && !document.querySelector('.live-btn').disabled && !!document.querySelector('.composer .hint') && /Signal conversation/.test(document.querySelector('.composer .hint').textContent)", 10)
+                    return await until("document.querySelector('.live-btn') && !document.querySelector('.live-btn').disabled && !!document.querySelector('.composer .hint') && /your Signal chat/.test(document.querySelector('.composer .hint').textContent)", 10)
 
                 await cmd("Page.enable")
                 await cmd("Runtime.enable")

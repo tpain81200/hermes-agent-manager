@@ -807,7 +807,7 @@ class _ComposerState extends State<Composer> {
   late final _focus = FocusNode(onKeyEvent: _key);
   late final Mic _mic = AppScope.read(context).mic;
   Timer? _save;
-  bool _drop = false;
+  _ChatDropState? _area;
 
   StreamSubscription<Uint8List>? _rec;
   final _pcm = BytesBuilder(copy: false);
@@ -824,6 +824,12 @@ class _ComposerState extends State<Composer> {
     _text.addListener(_typed);
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _area = context.findAncestorStateOfType<_ChatDropState>()?..composer = this;
+  }
+
   void _redraw() => setState(() {});
 
   void _typed() {
@@ -835,6 +841,7 @@ class _ComposerState extends State<Composer> {
 
   @override
   void dispose() {
+    if (_area?.composer == this) _area!.composer = null;
     if (_save?.isActive ?? false) _keep();
     _save?.cancel();
     if (_rec != null || _starting) {
@@ -1025,14 +1032,7 @@ class _ComposerState extends State<Composer> {
       decoration: BoxDecoration(
         color: p.panel,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: _drop
-              ? p.accent
-              : on
-              ? p.accentLine
-              : p.border2,
-          width: _drop ? 2 : 1,
-        ),
+        border: Border.all(color: on ? p.accentLine : p.border2),
         boxShadow: [
           if (on) BoxShadow(color: p.accentSoft, spreadRadius: 3),
           BoxShadow(
@@ -1047,11 +1047,6 @@ class _ComposerState extends State<Composer> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_drop)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(14, 12, 14, 0),
-              child: Text('Drop to attach', style: TextStyle(fontWeight: FontWeight.w700)),
-            ),
           if (widget.chosen.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
@@ -1168,8 +1163,10 @@ class _ComposerState extends State<Composer> {
                     Expanded(
                       child: Row(
                         children: [
-                          widget.noteIcon == null ? const Spinner() : Ico(widget.noteIcon!, size: 14, color: p.faint),
-                          const SizedBox(width: 6),
+                          if (widget.note.isNotEmpty) ...[
+                            widget.noteIcon == null ? const Spinner() : Ico(widget.noteIcon!, size: 14, color: p.faint),
+                            const SizedBox(width: 6),
+                          ],
                           Flexible(
                             child: Text(
                               widget.note,
@@ -1201,16 +1198,100 @@ class _ComposerState extends State<Composer> {
         ],
       ),
     );
+    return box;
+  }
+}
+
+/// Like the web page: a file dropped anywhere on an open chat view goes to its composer.
+class ChatDrop extends StatefulWidget {
+  const ChatDrop({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<ChatDrop> createState() => _ChatDropState();
+}
+
+class _ChatDropState extends State<ChatDrop> {
+  _ComposerState? composer;
+  bool _over = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal, types = composer?.widget.typesLabel;
     return DropTarget(
-      onDragEntered: (_) => setState(() => _drop = true),
-      onDragExited: (_) => setState(() => _drop = false),
+      onDragEntered: (_) => setState(() => _over = true),
+      onDragExited: (_) => setState(() => _over = false),
       onDragDone: (d) {
-        setState(() => _drop = false);
-        unawaited(_take(d.files));
+        setState(() => _over = false);
+        final to = composer;
+        if (to == null) return toast('Open a chat to attach files');
+        unawaited(to._take(d.files));
       },
-      child: box,
+      child: Stack(
+        fit: StackFit.passthrough,
+        children: [
+          widget.child,
+          if (_over)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  color: p.bg.withValues(alpha: .72),
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: CustomPaint(
+                      painter: _DropBox(p.accent, p.accentSoft),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Ico('clip', size: 56, color: p.accentFg),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Drop to attach',
+                            style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: p.text),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            types == null
+                                ? 'Open a chat to attach files'
+                                : '${types[0].toUpperCase()}${types.substring(1)}',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(fontSize: 13, color: p.accentFg),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
+}
+
+/// The dashed frame of the web page's `.drop-box`.
+class _DropBox extends CustomPainter {
+  _DropBox(this.line, this.fill);
+  final Color line, fill;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final box = RRect.fromRectAndRadius((Offset.zero & size).deflate(1.5), const Radius.circular(20));
+    canvas.drawRRect(box, Paint()..color = fill);
+    final pen = Paint()
+      ..color = line
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    for (final m in (Path()..addRRect(box)).computeMetrics()) {
+      for (var at = 0.0; at < m.length; at += 15) {
+        canvas.drawPath(m.extractPath(at, at + 9), pen);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DropBox old) => old.line != line || old.fill != fill;
 }
 
 class _Wave extends CustomPainter {

@@ -127,7 +127,9 @@ class ChatController extends ChangeNotifier {
       : !canSend
       ? readOnlyReason
       : detached
-      ? 'This conversation is no longer active in ${platformLabel(asText(meta['source']))}.'
+      ? (_ownApp
+            ? 'This is no longer your active conversation.'
+            : 'This conversation is no longer active in ${platformLabel(asText(meta['source']))}.')
       : !hermesUp()
       ? (server() == null
             ? 'The bridge to the Hermes gateway is reconnecting…'
@@ -138,12 +140,16 @@ class ChatController extends ChangeNotifier {
       ? null
       : 'Attaching to the live conversation…';
 
+  /// A conversation of the app's own platform: it is not named as if it were another app.
+  bool get _ownApp => meta['chat_platform'] == true && platformLabel(asText(meta['source'])) == 'App';
+
   /// Why this can only be read.
   String get readOnlyReason {
     if (meta['ended_at'] != null) {
       final why = asText(meta['end_reason']).replaceAll('_', ' ');
       return 'This session ended${why.isEmpty ? '' : ' ($why)'}. It’s read-only.';
     }
+    if (_ownApp) return 'This conversation is read-only here.';
     return '${platformLabel(asText(meta['source']))}${meta['chat_platform'] == true ? ' group' : ''} sessions are read-only here.';
   }
 
