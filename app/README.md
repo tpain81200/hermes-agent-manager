@@ -41,7 +41,7 @@ the repository to use it.
 
 ### Your own iPhone build
 
-GitHub checks with every change that the iPhone app compiles, without signing it. To install it you build it yourself:
+GitHub checks with every change that the iPhone app compiles (`.github/workflows/ios.yml`), without signing it. To install it you build it yourself:
 
 1. Set your own `APP_BUNDLE_ID` in the build settings of the *project* Runner (three places in
    `ios/Runner.xcodeproj/project.pbxproj`). The ids of the app, the share extension and their app group follow from it. Do not
