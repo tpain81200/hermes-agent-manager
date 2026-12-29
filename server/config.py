@@ -29,6 +29,8 @@ WEB_DIR = APP_DIR / "web"
 # Only this machine itself by default. `tailscale serve` or a reverse proxy publishes it.
 HOST = os.environ.get("HAM_HOST", "127.0.0.1")
 PORT = int(os.environ.get("HAM_PORT", "9121"))
+# App only: a stand-in for the Signal service on this port of 127.0.0.1 (server/channel.py, docs/APP-ONLY.md). 0: off.
+CHANNEL_PORT = int(os.environ.get("HAM_CHANNEL_PORT") or 0)
 
 HERMES_HOME = Path(os.environ.get("HAM_HERMES_HOME", str(HOME / ".hermes")))
 CLAUDE_DIR = Path(os.environ.get("HAM_CLAUDE_DIR", str(HOME / ".claude")))

@@ -317,6 +317,8 @@ def _json(value):
 
 
 MAX_TEXT = 40_000
+# Hermes stores a scheduled report as if the owner had written it (cron/scheduler_delivery.py, _cron_mirror_message).
+_REPORT_RE = re.compile(r"^\[Cron delivery: ([^\n]{1,300})\]\n")
 
 
 def normalize_row(r: dict) -> dict | None:
@@ -379,6 +381,10 @@ def normalize_row(r: dict) -> dict | None:
         text, media = split_media(text)
         return {**base, "kind": "assistant", "text": text[:MAX_TEXT], "tool_calls": calls, "media": public_media(media),
                 "reasoning": (reasoning or "")[:20_000] or None, "meta": _safe_meta(meta)}
+    if role == "user" and (m := _REPORT_RE.match(text)):
+        body, media = split_media(text[m.end():])
+        return {**base, "role": "assistant", "kind": "assistant", "text": f"**{m[1]}**\n\n{body}"[:MAX_TEXT], "tool_calls": [],
+                "media": public_media(media), "reasoning": None, "meta": _safe_meta(meta), "report": m[1]}
     if role == "user":
         k = "user"
         text, wrapper, notice_title = unwrap_user(text)

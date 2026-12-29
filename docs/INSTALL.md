@@ -30,6 +30,7 @@ Everything has a default, and most things are in Settings. What must be known be
 | Name | Default | |
 |---|---|---|
 | `HAM_PORT` | `9121` | |
+| `HAM_CHANNEL_PORT` | off | App only, without Signal: [APP-ONLY.md](APP-ONLY.md) |
 | `HAM_HOST` | `127.0.0.1` | address to listen on |
 | `HAM_PUBLIC_HOST` | | names it is published under, comma separated (also in Settings) |
 | `HAM_TAILSCALE` | `1` | `0`: do not look up the Tailscale name |

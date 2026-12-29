@@ -97,7 +97,7 @@ A key and voice already set up in Hermes are used until you choose something her
 | `app/` | The Flutter app for phones and computers, with the same pages as the web app |
 | `tools/` | `ask-owner`, the helper agents use for private requests |
 | `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
-| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [app only, without Signal](docs/APP-ONLY.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
 
 ## Limits
 

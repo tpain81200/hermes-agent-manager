@@ -97,6 +97,8 @@ Useful session fields: `id, profile, source, title, preview, last_at, message_co
 machine` (scheduled run, hide by default), `parent_session_id` (a sub-agent when `source` is `subagent`), `last_message`
 (only on pinned rows).
 
+A scheduled report is an `assistant` row with the name of its job in `report`.
+
 Row fields: `id, role, kind` (`user`, `assistant`, `tool`, `notice`, ...), `text, ts, tool_calls, media: [{i, kind, name, fetchable}],
 voice: {id, kind, transcript, duration}, meta: {submission_id, ...}`. Text is Markdown. Ignore kinds you do not know.
 

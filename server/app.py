@@ -19,7 +19,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, auth, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, voice
+from . import agentline, auth, channel, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -137,7 +137,8 @@ async def api_bootstrap(request):
                      for p in config.PROFILES if config.profile_home(p).is_dir()],
         "agents": agents,
         "platforms": {**platforms.LABELS, **{a["chat"]["source"]: platforms.label(a["chat"]["source"]) for a in agents
-                                             if a["chat"] and platforms.is_chat(a["chat"]["source"])}},
+                                             if a["chat"] and platforms.is_chat(a["chat"]["source"])},
+                      **({"signal": "App"} if await asyncio.to_thread(channel.app_only) else {})},
         "voice": await asyncio.to_thread(live.public_status),
         "features": {"agent_line": len(config.PROFILES) > 1, "owner_input": True, "system_cron": True,
                      "claude_code": config.CLAUDE_DIR.is_dir()},
@@ -700,6 +701,7 @@ async def _handle_browser(conn: BrowserConn, data: dict):
             if not isinstance(text, str) or not text.strip() or len(text) > 100_000:
                 raise GatewayError(-3, "message is empty or too long")
             atts = [a for a in (data.get("attachments") or []) if isinstance(a, str)][:8]
+            conn.app["voice_last"].pop((profile, sid), None)
             receipt = await bridge.submit(profile, sid, text, atts)
             log.info("prompt submitted profile=%s session=%s chars=%d", profile, sid, len(text))
             await conn.send({"type": "ack", "nonce": nonce, "ok": True, "op": op,
@@ -723,6 +725,7 @@ async def _handle_browser(conn: BrowserConn, data: dict):
                 if not isinstance(text, str) or not text.strip() or len(text) > 100_000:
                     raise GatewayError(-3, "message is empty or too long")
                 atts = [a for a in (data.get("attachments") or []) if isinstance(a, str)][:8]
+                conn.app["voice_last"].pop((profile, sid), None)
                 out = await bridge.steer(profile, sid, text, atts)
             else:
                 out = await bridge.steer_queued(profile, sid, str(data.get("admission_id") or ""))
@@ -953,6 +956,7 @@ def make_app(port: int | None = None) -> web.Application:
     live.register(app)
     followup.register(app)
     news.register(app)
+    channel.register(app)
     pictures.register(app)
     servers.register(app)
     app.on_startup.append(on_startup)

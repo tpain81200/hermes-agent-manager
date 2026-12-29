@@ -12,6 +12,7 @@ import logging
 import re
 import time
 import uuid
+from collections import deque
 from urllib.parse import quote, urlsplit
 
 from aiohttp import web
@@ -554,6 +555,7 @@ async def chat_voice(request):
                                     admission_id=adm, duration=duration)
     if adm:
         request.app["voice_turns"][adm] = {"profile": profile, "session_id": sid, "at": time.time()}
+        request.app["voice_last"][(profile, sid)] = time.time()
     log.info("voice note submitted profile=%s session=%s bytes=%d", profile, sid, len(audio))
     return web.json_response({"ok": True, "transcript": transcript, "voice": _voice_public(entry),
                               "receipt": {k: receipt.get(k) for k in ("admission_id", "status", "submission_id")}
@@ -580,14 +582,22 @@ async def voice_file(request):
                                            "Cache-Control": "private, max-age=86400"})
 
 
+VOICE_AFTER_S = 1800
+
+
 def make_voice_reply_hook(app):
     """When a web voice turn completes, synthesize the reply with Hermes' own voice."""
     async def on_complete(profile, session_id, admission_id, payload):
-        turn = app["voice_turns"].pop(admission_id, None) if admission_id else None
+        if not admission_id or (profile, session_id, admission_id) in app["voice_seen"]:
+            return
+        app["voice_seen"].append((profile, session_id, admission_id))
+        turn = app["voice_turns"].pop(admission_id, None)
+        if turn is None and time.time() - app["voice_last"].get((profile, session_id), 0) < VOICE_AFTER_S:
+            turn = {}  # what a helper brings back after a voice note is spoken too, until the owner types something
         for k, v in list(app["voice_turns"].items()):
             if time.time() - v["at"] > 3600:
                 app["voice_turns"].pop(k, None)
-        if not turn or payload.get("status") not in (None, "complete"):
+        if turn is None or payload.get("status") not in (None, "complete"):
             return
         text = payload.get("text") if isinstance(payload.get("text"), str) else ""
         store: HermesStore = app["store"]
@@ -742,6 +752,8 @@ async def claude_delete(request):
 
 def register(app: web.Application):
     app["voice_turns"] = {}
+    app["voice_last"] = {}   # (profile, session): when the owner last spoke there, unless something typed came after it
+    app["voice_seen"] = deque(maxlen=200)
     app["bridge"].on_complete = make_voice_reply_hook(app)
     r = app.router
     r.add_get("/api/hermes/subagents", hermes_subagents)

@@ -27,6 +27,7 @@ log = logging.getLogger("ham.news")
 LOOK_S = 5.0
 KEEP, KEEP_S = 200, 86400
 OFTEN_S = 1800  # a job that runs more often than this only tells when it fails
+REPORT_S = 900
 KINDS = ("reply", "waiting", "job", "job_failed")
 
 
@@ -63,6 +64,7 @@ class Desk:
         self.tasks: set[asyncio.Task] = set()
         self.last: dict[tuple[str, str], int] | None = None  # newest message id seen per conversation
         self.jobs: dict[tuple[str, str], object] | None = None
+        self.reports: dict[tuple[str, str], float] = {}  # (profile, job name) of a report seen in a conversation, and when
 
     @property
     def bridge(self):
@@ -117,6 +119,7 @@ class Desk:
                     old = (newest[-1]["id"] if newest else 0) if first or (s.get("started_at") or 0) < time.time() - 60 else 0
                 rows = store.messages(p, s["id"], after_id=old, limit=100) if old else store.messages(p, s["id"], limit=100)
                 now[key] = rows[-1]["id"] if rows else old
+                self.reports.update({(p, r["report"]): time.time() for r in rows if r.get("report")})
                 final = next((r for r in reversed(rows) if r.get("kind") == "assistant" and (r.get("text") or "").strip()
                               and not r.get("tool_calls")), None)
                 if final and not first:
@@ -129,6 +132,9 @@ class Desk:
         now = {}
         for j in cron.jobs_from_files():
             key, ran = (j["profile"], str(j.get("id"))), j.get("last_run_at")
+            if j.get("last_status") == "delivery_queued" and not first:
+                now[key] = seen.get(key, ran)  # its report is just being sent: look again
+                continue
             now[key] = ran
             if first or not ran or ran == seen.get(key, ran) or j["profile"] not in config.AGENT_PROFILES:
                 continue
@@ -137,6 +143,8 @@ class Desk:
             often = before and at and at - before < OFTEN_S
             if bad:
                 out.append(("job_failed", *key, f"Job failed: {name}", str(j.get("last_error") or "")))
+            elif time.time() - self.reports.get((j["profile"], name), 0) < REPORT_S:
+                pass  # its report is in the conversation and was told with its text
             elif not often and not j.get("last_run_silent"):
                 out.append(("job", *key, f"Job finished: {name}", config.PROFILE_LABELS.get(j["profile"], j["profile"])))
         self.jobs = now
