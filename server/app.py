@@ -10,6 +10,7 @@ import os
 import re
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 from aiohttp import WSMsgType, web
 
@@ -19,7 +20,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, auth, channel, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, voice
+from . import agentline, app_platform, auth, channel, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -327,9 +328,23 @@ async def api_media_row(request):
     except ValueError:
         return jerr("invalid id")
     found = await asyncio.to_thread(hermes_store_row_media, profile, request.query.get("session", ""), row_id, index)
+    kept = await asyncio.to_thread(_kept_file, profile, request.query.get("session", ""), row_id, index)
+    if kept:
+        path, name = kept
+        ctype = app_platform.content_type(name)
+        how = "inline" if ctype != "application/octet-stream" else "attachment"
+        return web.FileResponse(path, headers={"Content-Type": ctype, "Content-Disposition": f"{how}; filename*=UTF-8''{quote(name)}",
+                                               "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"})
     if not found:
         return jerr("no longer available", 410)  # 410 not 404: old media is expected to be gone, and not an error
     return _serve_media_file(profile, found[1])
+
+
+def _kept_file(profile, sid, row_id, index):
+    """A file the agent sent through the app's own platform (server/app_platform.py keeps a copy)."""
+    from .hermes_store import row_by_id
+    row = row_by_id(profile, sid, row_id)
+    return app_platform.file_of(profile, row, index) if row else None
 
 
 def hermes_store_row_media(profile, sid, row_id, index):
@@ -957,6 +972,7 @@ def make_app(port: int | None = None) -> web.Application:
     followup.register(app)
     news.register(app)
     channel.register(app)
+    app_platform.register(app)
     pictures.register(app)
     servers.register(app)
     app.on_startup.append(on_startup)

@@ -97,6 +97,9 @@ Useful session fields: `id, profile, source, title, preview, last_at, message_co
 machine` (scheduled run, hide by default), `parent_session_id` (a sub-agent when `source` is `subagent`), `last_message`
 (only on pinned rows).
 
+A question that Hermes asks a chat app only in words arrives as a normal `approval` card with a `prompt_id` that begins with `words:`.
+A file an agent sent is a `media` item of kind `file`; `GET /api/media/row` gives it with its name.
+
 A scheduled report is an `assistant` row with the name of its job in `report`.
 
 Row fields: `id, role, kind` (`user`, `assistant`, `tool`, `notice`, ...), `text, ts, tool_calls, media: [{i, kind, name, fetchable}],

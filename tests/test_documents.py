@@ -2,6 +2,7 @@
 Runs against a temporary Hermes home; nothing is sent to any agent. Run: .venv/bin/python -m unittest tests.test_documents -v
 """
 import base64
+import functools
 import io
 import json
 import os
@@ -22,6 +23,7 @@ HDR = {"Host": "localhost:9122", "Origin": "http://localhost:9122", "X-HAM-Reque
 CSV = b"name,amount\nalpha,1\nbeta,2\n"
 
 
+@functools.cache
 def tiny_xlsx() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as z:

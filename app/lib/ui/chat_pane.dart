@@ -4,12 +4,14 @@ library;
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_state.dart';
 import '../core/chat_controller.dart';
 import '../core/fmt.dart';
 import '../core/models.dart';
+import '../core/native.dart';
 import 'cards.dart';
 import 'dialogs.dart';
 import 'kit.dart';
@@ -702,7 +704,23 @@ class _ChatPaneState extends State<ChatPane> with Every {
         missing: 'Voice note no longer on the server (Hermes clears received audio after about a day)',
       );
     }
-    return FileTag('file', x.name.isEmpty ? 'Attachment' : x.name);
+    final name = x.name.isEmpty ? 'Attachment' : x.name;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(onTap: () => _saveFile(name, load), child: FileTag('file', name)),
+    );
+  }
+
+  Future<void> _saveFile(String name, Future<Uint8List> Function() load) async {
+    if (Native.phone) return toast('On a phone, files can be opened in the web app');
+    try {
+      final to = await getSaveLocation(suggestedName: name);
+      if (to == null) return;
+      await XFile.fromData(await load(), name: name).saveTo(to.path);
+      toast('Saved');
+    } catch (e) {
+      toast('Not saved: $e', 'err');
+    }
   }
 
   Widget _row(List<Widget> media) => Padding(

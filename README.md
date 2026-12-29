@@ -6,7 +6,7 @@ installation. It runs next to Hermes on Linux or macOS, for one owner, with a pa
 - **Live call**: talk hands-free with any agent. One tap on Home, on the Live page, or next to an agent in the chat list.
   Hang up whenever you like: the agent finishes its work and you get a notification. Push to talk for noisy places, a speaking style per agent
   (brief, warm, storyteller or your own words), and a small face that moves with the voice (can be turned off).
-- **Chats**: every conversation of every agent. The conversation from your chat app (Telegram, Signal, Slack, ...) continues here, both ways.
+- **Chats**: every conversation of every agent. The conversation from your chat app (Telegram, Signal, Slack, ...) continues here, both ways. No chat app? Then this app is the chat app.
 - **Agents are discovered**: each Hermes profile appears by itself. Names, order, voices and the main chat are set in Settings.
 - **Several servers as one**: add other Hermes Agent Manager servers in Settings, and all their agents appear in one list: chats, Live calls,
   approvals, jobs and voices. A server that is switched off does not disturb the rest.
@@ -97,7 +97,7 @@ A key and voice already set up in Hermes are used until you choose something her
 | `app/` | The Flutter app for phones and computers, with the same pages as the web app |
 | `tools/` | `ask-owner`, the helper agents use for private requests |
 | `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
-| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [app only, without Signal](docs/APP-ONLY.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [the app as your only chat app](docs/PLATFORM.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
 
 ## Limits
 

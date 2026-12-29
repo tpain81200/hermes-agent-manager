@@ -36,6 +36,9 @@ if ! command -v ask-owner >/dev/null 2>&1; then
   chmod 755 "$HOME/.local/bin/ask-owner"
 fi
 
+# Agents without any chat app talk through the app itself, those that come later too (docs/PLATFORM.md).
+./ham platform auto || echo "The app could not become a chat platform of Hermes yet. It tries again by itself while it runs."
+
 if [ "$SERVICE" = 1 ]; then
   if [ "$OS" = Linux ] && ! systemctl --user show-environment >/dev/null 2>&1; then
     echo "There is no systemd user session here, so it was not made a service."

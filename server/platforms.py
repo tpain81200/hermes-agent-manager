@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 LABELS = {
+    "ham": "App",
     "signal": "Signal", "telegram": "Telegram", "slack": "Slack", "discord": "Discord", "whatsapp": "WhatsApp",
     "whatsapp_cloud": "WhatsApp", "matrix": "Matrix", "mattermost": "Mattermost", "email": "Email", "sms": "SMS",
     "bluebubbles": "iMessage", "photon": "iMessage", "teams": "Teams", "msteams": "Teams", "line": "LINE", "weixin": "WeChat", "wecom": "WeCom",

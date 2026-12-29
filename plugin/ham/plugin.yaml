@@ -1,0 +1,7 @@
+name: ham
+label: App
+kind: platform
+version: 1.0.0
+description: Hermes Agent Manager as a chat platform of its own. No other chat app is needed.
+provides_hooks:
+  - pre_llm_call

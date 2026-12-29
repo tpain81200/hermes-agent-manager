@@ -304,7 +304,9 @@ class HermesStore:
         rows = [dict(r) for r in rows]
         if order == "DESC":
             rows.reverse()
-        return [m for m in (normalize_row(r) for r in rows) if m]
+        shown = [m for m in (normalize_row(r) for r in rows) if m]
+        from .app_platform import add_files
+        return add_files(profile, shown)
 
 
 def _json(value):
@@ -347,6 +349,8 @@ def normalize_row(r: dict) -> dict | None:
     base = {"id": r.get("id"), "ts": r.get("timestamp"), "role": role, "display_kind": kind}
     if role == "session_meta" or kind == "hidden":
         return None
+    if role == "user" and "Hermes Agent Manager opened this conversation]" in f"{text}{r.get('display_metadata') or ''}"[:4000]:
+        return None  # not something the owner wrote (server/app_platform.py)
     if role == "tool":
         out, cut = text[:MAX_TEXT], len(text) > MAX_TEXT
         return {**base, "kind": "tool_result", "tool_call_id": r.get("tool_call_id"), "name": r.get("tool_name"),
@@ -537,6 +541,13 @@ def subagents_of(profile: str, parent_id: str) -> list[dict]:
             "last_at": a.get("completed_at") or a.get("dispatched_at"),
         })
     return out
+
+
+def row_by_id(profile: str, sid: str, row_id: int) -> dict | None:
+    """One stored row as the clients see it, with the files that belong to it."""
+    rows = HermesStore().messages(profile, sid, after_id=int(row_id) - 1, limit=1) if int(row_id) > 1 else \
+        HermesStore().messages(profile, sid, before_id=2, limit=1)
+    return rows[0] if rows and rows[0].get("id") == int(row_id) else None
 
 
 def row_media_path(profile: str, sid: str, row_id: int, index: int) -> tuple[str, str] | None:

@@ -217,6 +217,8 @@ class GatewayBridge:
         self.watches: dict[tuple[str, str], Watch] = {}
         self.listeners: set = set()  # callables(msg) for global status
         self.staged: dict[str, dict] = {}  # handle -> {path, mime, name, profile, session_id, at}
+        self.cards: list[tuple[float, str, str]] = []  # (when, profile, command) of the approval cards seen lately
+        self.asks: dict[tuple[str, str], list[dict]] = {}  # questions that Hermes only asks in words (add_ask)
         self.on_complete = None  # async callback(profile, session_id, admission_id, payload)
 
     # ------------------------------------------------------------------ lifecycle
@@ -340,6 +342,7 @@ class GatewayBridge:
         w.running = bool(res.get("running"))
         w.pending = _clean_pending(res.get("pending"))
         w.prompts = _clean_prompts(res.get("prompts") or res.get("open_requests"))
+        w.prompts += [p for p in self.asks.get((w.profile, w.requested_id), []) if p["until"] > time.time()]
         w.info = {k: res.get(k) for k in ("message_count", "revision", "last_sequence") if k in res}
         w.error = None
         w.resumed_at = time.time()
@@ -366,6 +369,9 @@ class GatewayBridge:
             elif etype == "message.complete":
                 w.running = False
             elif etype in ("approval.request", "clarify.request"):
+                if etype == "approval.request":
+                    self.cards = [c for c in self.cards if c[0] > time.time() - 600] + [
+                        (time.time(), w.profile, str(payload.get("command") or ""))]
                 w.prompts = [p for p in w.prompts if p.get("prompt_id") != payload.get("prompt_id")] + [
                     _clean_prompt(etype, payload)]
             elif etype in ("approval.settled", "clarify.settled"):
@@ -534,8 +540,42 @@ class GatewayBridge:
         # 'rejected' after delivery is ambiguous: never re-send (it may already be in the turn).
         raise GatewayError(-3, "The agent did not accept the steer (it may have just finished). Check the chat before re-sending.")
 
+    async def add_ask(self, profile: str, session_id: str, ask_id: str, command: str, description: str, until: float) -> None:
+        """A question that Hermes puts to a chat app in words only (a scheduled job to agree to): shown as the same card as
+        every other approval, and answered the way the words say."""
+        p = {"kind": "approval", "prompt_id": f"words:{ask_id}", "execution_generation": None, "command": command,
+             "description": description, "choices": ["once", "session", "always", "deny"], "until": until}
+        self.asks[(profile, session_id)] = [x for x in self.asks.get((profile, session_id), []) if x["until"] > time.time()] + [p]
+        if (w := self._find_watch(profile, session_id)) is not None:
+            w.prompts = [*w.prompts, p]
+            await self._tell_ask(w, "approval.request", p)
+        asyncio.get_running_loop().call_later(max(1.0, until - time.time()), lambda: asyncio.ensure_future(self.end_ask(profile, session_id, p["prompt_id"])))
+
+    async def end_ask(self, profile: str, session_id: str, prompt_id: str) -> bool:
+        key = (profile, session_id)
+        left = [x for x in self.asks.get(key, []) if x["prompt_id"] != prompt_id]
+        known = len(left) != len(self.asks.get(key, []))
+        self.asks[key] = left
+        if known and (w := self._find_watch(profile, session_id)) is not None:
+            w.prompts = [x for x in w.prompts if x.get("prompt_id") != prompt_id]
+            await self._tell_ask(w, "approval.settled", {"prompt_id": prompt_id})
+        return known
+
+    async def _tell_ask(self, w: Watch, etype: str, payload: dict) -> None:
+        await self._to_watchers(w, {
+            "type": "event", "profile": w.profile, "session_id": w.requested_id, "root_id": w.session_id,
+            "event": {"type": etype, "payload": payload, "seq": None, "admission_id": None, "execution_generation": None},
+            "state": {"running": w.running, "pending": w.pending, "prompts": w.prompts, "execution_generation": w.execution_generation}})
+
     async def respond(self, profile: str, session_id: str, kind: str, prompt_id: str, answer: str) -> dict:
         w = self._attached(profile, session_id)
+        if prompt_id.startswith("words:"):
+            words = {"once": "/approve", "session": "/approve session", "always": "/approve always", "deny": "/deny"}.get(answer)
+            if kind != "approval" or words is None:
+                raise GatewayError(-3, "invalid choice")
+            if not await self.end_ask(profile, session_id, prompt_id):
+                raise GatewayError(-3, "This question is no longer open.")
+            return await self.submit(profile, session_id, words)
         gen = w.execution_generation
         for p in w.prompts:
             if p.get("prompt_id") == prompt_id and isinstance(p.get("execution_generation"), int):

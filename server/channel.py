@@ -19,6 +19,7 @@ import asyncio
 import logging
 import re
 import time
+import uuid
 
 from aiohttp import web
 
@@ -71,9 +72,14 @@ def _stored(app, profile: str, text: str) -> tuple[bool, str]:
 
 
 async def _tell(app, profile: str, text: str) -> None:
-    await asyncio.sleep(WAIT_S)
-    if "/approve" in text:  # a question: the conversation shows its card, and news.py tells that it waits
+    if "/approve" in text:  # a question: nearly always there as a live card; if not, it becomes one
+        if "```" not in text:
+            return
+        at = time.time()
+        await asyncio.sleep(min(WAIT_S, 1.5))
+        await app["courier"].ask(profile, {"id": uuid.uuid4().hex, "at": at, "text": text})
         return
+    await asyncio.sleep(WAIT_S)
     known, sid = await asyncio.to_thread(_stored, app, profile, text)
     if known or not sid or any((profile, sid) in c.watching for c in app["browsers"]):
         return

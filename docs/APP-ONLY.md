@@ -1,4 +1,7 @@
-# App only: stop using Signal, keep the conversations
+# App only: the older way, standing in for Signal
+
+**There is a better way now: [the app as a chat platform of its own](PLATFORM.md).** It needs no Signal settings, brings files too, and loses
+nothing while the app is stopped. This page is for servers that still use the stand-in.
 
 You can talk to your agents only through this app and keep every conversation that began in Signal.
 
