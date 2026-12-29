@@ -35,7 +35,7 @@ jobs:
             --notes "Built from $GITHUB_SHA. Unpack into a folder and run the program inside."
 
   macos:
-    runs-on: macos-latest
+    runs-on: macos-15-intel # GitHub often has no Apple silicon free; the app is built for both
     defaults:
       run:
         working-directory: app
@@ -47,6 +47,7 @@ jobs:
           channel: stable
       - run: flutter pub get
       - run: flutter build macos --release
+      - run: lipo build/macos/Build/Products/Release/*.app/Contents/MacOS/* -verify_arch arm64 x86_64
       - name: Publish as the "macos-latest" release
         env:
           GH_TOKEN: ${{ github.token }}
