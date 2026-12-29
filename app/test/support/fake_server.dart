@@ -98,6 +98,24 @@ class FakeServer {
   /// Set: the conversations belong to this chat app.
   String? chatSource;
   bool archiveHelpers = true, helperArchived = true;
+  J? moveJob;
+  final moveStarts = <J>[];
+
+  J _moves() => {
+    'supported': true,
+    'reason': null,
+    'job': moveJob,
+    'agents': [
+      {
+        'id': 'atlas',
+        'label': 'Atlas',
+        'apps': [
+          {'id': 'signal', 'label': 'Signal'},
+        ],
+        'moved': null,
+      },
+    ],
+  };
   int gateStops = 0, gateRound = 1;
 
   Future<void> _gatePage(HttpRequest r, HttpResponse res) async {
@@ -270,6 +288,26 @@ class FakeServer {
           return json({'ok': fishKey.startsWith('good'), 'error': 'key refused', 'ms': 200});
         case '/api/settings/speaking':
           return json(_settings());
+        case '/api/platform-move/plan':
+          return json({
+            'working': null,
+            'agents': [
+              {
+                'id': 'atlas',
+                'label': 'Atlas',
+                'blocker': null,
+                'conversations': 1,
+                'messages': 3,
+                'jobs': ['Morning note'],
+                'mentions': ['Morning note'],
+                'env_lines': 4,
+              },
+            ],
+          });
+        case '/api/platform-move/start':
+          moveStarts.add(body);
+          moveJob = {'action': body['action'], 'state': 'done', 'step': 'Done'};
+          return json(_moves());
         case '/api/hermes/session/unarchive':
           helperArchived = false;
           return json({'ok': true});
@@ -389,6 +427,8 @@ class FakeServer {
         });
       case '/api/owner-input':
         return json({'pending': <J>[]});
+      case '/api/platform-move':
+        return json(_moves());
       case '/api/settings':
         return json(_settings());
       case '/api/settings/fish-voices':

@@ -34,6 +34,14 @@ What to know
 The conversation moves with its whole history, its settings, and the scheduled jobs that report to it. This works for an agent that talks
 with one person in that app and is set up with lines in its `.env`.
 
+**In the app:** Settings, *Move conversations from one app to another*. Pick the app and the agents, look at what would change, confirm.
+The app stops the Hermes gateway itself, moves, starts it and checks that the app platform is connected; if anything fails, everything is put
+back. It never starts while an agent is working. *Undo* is in the same place. This needs a gateway installed as a service of your own user
+(`hermes gateway install`, Linux or macOS); with a system-wide service use the terminal. Only moving into this app is offered: moving between
+two other chat apps cannot be done safely.
+
+**In the terminal:**
+
 1. `./ham platform move --from signal AGENT` shows what would change.
 2. Stop the Hermes gateway (`hermes gateway stop`).
 3. `./ham platform move --from signal --apply AGENT`

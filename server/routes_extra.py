@@ -699,8 +699,6 @@ async def hermes_session_delete(request):
 
 @_admin
 async def hermes_session_unarchive(request):
-    from . import tidy
-    from .app_platform import PlatformError
     from .session_admin import SESSION_ID_RE
     if not config.ALLOW_WRITES:
         return jerr("changes are disabled on this deployment", 403)
@@ -709,11 +707,15 @@ async def hermes_session_unarchive(request):
     if not SESSION_ID_RE.match(sid) or not await asyncio.to_thread(request.app["store"].session, profile, sid):
         return jerr("session not found", 404)
     try:
-        # pinned first, so that the daily sweep cannot take it back in between
-        await asyncio.to_thread(tidy.restore_keeps, profile, sid)
-        await request.app["bridge"].call("session.archive", {"profile": profile, "session_id": sid, "archived": False})
-    except (PlatformError, GatewayError) as exc:
-        return jerr(f"Hermes did not bring it back: {getattr(exc, 'message', exc)}", 502)
+        # pinned in the same step: Hermes' bulk archive spares pinned chats, so the daily sweep leaves it from now on
+        rest, path = request.app["bridge"].rest, f"/api/sessions/{quote(sid, safe='')}"
+        # Hermes only takes a change that names the version of the chat it was made against
+        seen = await rest("GET", path, profile=profile, timeout=30)
+        await rest("PATCH", path, profile=profile, timeout=30, body={
+            "archived": False, "pinned": True, "profile": profile, "request_id": uuid.uuid4().hex,
+            "expected_revision": seen.get("runtime_revision") or 0})
+    except GatewayError as exc:
+        return jerr(f"Hermes did not bring it back: {exc.message}", 502)
     return web.json_response({"ok": True})
 
 

@@ -188,8 +188,9 @@ def turn_off(profile: str) -> None:
 
 def due() -> list[str]:
     """Agents that get it by themselves: only after the installer said so, without any chat app, and not turned off by hand."""
+    from . import move_run
     state = read_state()
-    if not state["auto"]:
+    if not state["auto"] or move_run.running():
         return []
     return [p for p in config.discover_profiles() if p not in state["off"] and not is_on(p) and not other_apps(p)]
 

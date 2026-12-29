@@ -10,7 +10,7 @@ import time
 
 from aiohttp import web
 
-from . import app_platform, config, settings
+from . import app_platform, config, move_run, settings
 from .fsutil import atomic_write
 
 log = logging.getLogger("ham.tidy")
@@ -25,7 +25,7 @@ def state_path():
 
 
 def due(now: float) -> bool:
-    if not (config.ALLOW_WRITES and settings.load()["archive_helpers"]):
+    if not (config.ALLOW_WRITES and settings.load()["archive_helpers"]) or move_run.running():
         return False
     try:
         return now - float(json.loads(state_path().read_text("utf-8"))["at"]) >= EVERY_S
@@ -46,10 +46,6 @@ def sweep(now: float | None = None) -> bool:
         except app_platform.PlatformError as exc:
             log.warning("could not archive the old sub-agent chats of %s: %s", profile, exc)
     return True
-
-
-def restore_keeps(profile: str, sid: str) -> None:
-    app_platform._hermes(profile, "sessions", "pin", sid)
 
 
 def register(app: web.Application) -> None:

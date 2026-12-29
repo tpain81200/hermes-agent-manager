@@ -57,21 +57,23 @@ class Tidy(unittest.IsolatedAsyncioTestCase):
             tidy.sweep(1000.0)
         self.assertEqual(self.calls, ["default", "juliet"])
 
-    async def test_bringing_back_pins_first_then_unarchives(self):
-        order = []
+    async def test_bringing_back_unarchives_and_pins_in_one_step(self):
+        seen = []
 
-        async def call(method, params):
-            order.append((method, params))
+        async def rest(method, path, **kw):
+            seen.append((method, path, kw["profile"], kw.get("body")))
+            return {"runtime_revision": 7}
 
         async def body():
             return {"profile": "juliet", "id": "20260101_000000_abc123"}
         request = SimpleNamespace(json=body, content_length=10, app={
-            "bridge": SimpleNamespace(call=call), "store": SimpleNamespace(session=lambda p, s: {"id": s})})
-        with mock.patch.object(ap, "_hermes", lambda p, *a: order.append((p, a))):
-            res = await routes_extra.hermes_session_unarchive(request)
+            "bridge": SimpleNamespace(rest=rest), "store": SimpleNamespace(session=lambda p, s: {"id": s})})
+        res = await routes_extra.hermes_session_unarchive(request)
         self.assertEqual(res.status, 200)
-        self.assertEqual(order, [("juliet", ("sessions", "pin", "20260101_000000_abc123")),
-                                 ("session.archive", {"profile": "juliet", "session_id": "20260101_000000_abc123", "archived": False})])
+        self.assertEqual([x[:3] for x in seen], [(m, "/api/sessions/20260101_000000_abc123", "juliet") for m in ("GET", "PATCH")])
+        body = seen[1][3]
+        self.assertEqual((body["archived"], body["pinned"], body["expected_revision"]), (False, True, 7))
+        self.assertTrue(body["request_id"])
 
 
 if __name__ == "__main__":

@@ -278,6 +278,32 @@ async def main():
             await type_in("[aria-label='Fish Audio API key']", KEY)
             await js("[...document.querySelectorAll('#voice button')].find(b => b.textContent === 'Save and test').click()")
             ok(await until("/^Works/.test(document.getElementById('fish-msg').textContent)"), "a pasted Fish Audio key is stored and tested")
+
+            # ---- moving conversations, with the server's answers played (the run itself: tests/test_move_run.py)
+            await js("""(() => { const real = window.fetch; window.realFetch = real; window.moveSent = [];
+              const moves = { supported: true, reason: null, job: null, agents: [{ id: 'default', label: 'Robin', apps: [{ id: 'signal', label: 'Signal' }], moved: null }] };
+              window.fetch = (u, o) => { const url = String(u); if (!url.includes('/api/platform-move')) return real(u, o);
+                let out = moves;
+                if (url.endsWith('/plan')) out = { working: null, agents: [{ id: 'default', label: 'Robin', blocker: null, conversations: 1, messages: 3, jobs: ['Morning note'], mentions: ['Morning note'], env_lines: 4 }] };
+                if (url.endsWith('/start')) { window.moveSent.push(JSON.parse(o.body)); out = { ...moves, job: { action: 'move', state: 'done', step: 'Done' } }; moves.job = out.job; }
+                return Promise.resolve(new Response(JSON.stringify(out), { headers: { 'Content-Type': 'application/json' } })); };
+              location.hash = '#/'; setTimeout(() => { location.hash = '#/settings'; }, 100); })()""")
+            box = "document.querySelector('#move input[type=checkbox]')"
+            ok(await until(f"!!{box}", 10), "Settings offers to move conversations")
+            press = "[...document.querySelectorAll('{0} button')].find(b => b.textContent === '{1}').click()"
+            await js(f"{box}.click()")
+            await js(press.format("#move", "Show what would change"))
+            ok(await until("/still mention Signal/.test(document.getElementById('move').textContent)") and await js("window.moveSent.length === 0"),
+               "the plan is shown and nothing is started yet")
+            await js("document.getElementById('move').scrollIntoView()")
+            await shot("settings-move")
+            await js(press.format("#move", "Move now"))
+            ok(await until("[...document.querySelectorAll('button')].some(b => b.textContent === 'Move')"), "it asks first")
+            await js("[...document.querySelectorAll('button')].find(b => b.textContent === 'Move').click()")
+            ok(await until("/Move done/.test(document.getElementById('move').textContent)")
+               and await js("JSON.stringify(window.moveSent) === JSON.stringify([{ action: 'move', source: 'signal', agents: ['default'], confirm: true }])"),
+               "a yes starts it")
+            await js("window.fetch = window.realFetch")
             ok(not await js(f"document.documentElement.outerHTML.includes('{KEY}') || [...document.querySelectorAll('input')].some(i => i.value.includes('canary'))"), "and never shown again")
             ok((TMP / "data/secrets/fish_api_key").stat().st_mode & 0o777 == 0o600, "the key file is private")
             await js("document.querySelector('#voice [aria-label=\"Search Fish Audio voices\"]').focus()")

@@ -8,6 +8,7 @@ import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/main.dart';
 import 'package:hermes_agent_manager/ui/dialogs.dart';
 import 'package:hermes_agent_manager/ui/kit.dart';
+import 'package:hermes_agent_manager/ui/parts.dart';
 import 'package:hermes_agent_manager/ui/picture.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -231,6 +232,28 @@ void main() {
     await settle(t, () => find.text('This chat is archived.').evaluate().isNotEmpty, 'the notice in the chat');
     await press(t, find.text('Unarchive'));
     await settle(t, () => !server.helperArchived && find.text('ARCHIVED').evaluate().isEmpty, 'it is back');
+    await finish(t);
+  });
+
+  testWidgets('settings: a move is shown first and only starts after a yes', (t) async {
+    await launch(t, size: const Size(1280, 800));
+    app.router.go('settings');
+    await settle(t, () => find.text('Show what would change').evaluate().isNotEmpty, 'the move section');
+    await press(t, find.byType(CheckRow).first);
+    await press(t, find.text('Show what would change'));
+    await settle(t, () => find.text('Move now').evaluate().isNotEmpty, 'the plan');
+    expect(find.textContaining('still mention Signal'), findsOneWidget);
+    expect(server.moveStarts, isEmpty);
+    await press(t, find.text('Move now'));
+    await settle(t, () => find.text('Move').evaluate().isNotEmpty, 'the question');
+    await t.tap(find.text('Move'));
+    await settle(t, () => find.text('Move done.').evaluate().isNotEmpty, 'the end');
+    expect(server.moveStarts.single, {
+      'action': 'move',
+      'source': 'signal',
+      'agents': ['atlas'],
+      'confirm': true,
+    });
     await finish(t);
   });
 

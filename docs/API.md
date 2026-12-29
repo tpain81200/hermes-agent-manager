@@ -92,6 +92,7 @@ Authorization: Bearer hamt_...
 | `GET /api/media/row?profile=&session=&id=&i=` | an attachment of a stored message (`410`: no longer kept) |
 | `GET /api/voice/file/<id>` | audio of a voice note or a spoken reply |
 | `POST /api/hermes/session/rename {"profile", "id", "title", "confirm": true}` | rename |
+| `GET /api/platform-move`, `POST /api/platform-move/plan`, `POST /api/platform-move/start {"action": "move\|undo\|recover", "source", "agents", "confirm": true}` | moving conversations into the app and back (Settings); this server only |
 | `POST /api/hermes/session/unarchive {"profile", "id"}` | bring back an archived conversation; it is pinned in Hermes, so the daily sweep leaves it |
 
 Useful session fields: `id, profile, source, title, preview, last_at, message_count, ended_at, chat_pinned, turn_running,

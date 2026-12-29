@@ -228,7 +228,11 @@ def _both(profile: str, work) -> None:
 # ---------------------------------------------------------------------------------------------- the move
 
 def backup(profiles: list[str]) -> Path:
-    d = config.BACKUP_DIR / f"platform-move-{time.strftime('%Y%m%d-%H%M%S')}"
+    name, n = f"platform-move-{time.strftime('%Y%m%d-%H%M%S')}", 1
+    d = config.BACKUP_DIR / name
+    while d.exists():  # a second run in the same second, an Undo right after a move
+        n += 1
+        d = config.BACKUP_DIR / f"{name}-{n}"
     d.mkdir(mode=0o700, parents=True)
     wanted = {"main": config.HERMES_HOME, **{p: config.profile_home(p) for p in profiles}}
     for name, home in wanted.items():

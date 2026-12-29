@@ -6,6 +6,7 @@ import { autoplayEnabled, setAutoplayEnabled } from '../voice.js';
 import { livePrefs } from '../live_call.js';
 import { noticeState, setNoticesWanted } from '../notices.js';
 import { serversPart } from './servers.js';
+import { movePart } from './move.js';
 
 export const hasList = false;
 export const hasDetail = () => true;
@@ -49,7 +50,7 @@ export async function renderMain(main) {
     catch (e) { toast(e.message, 'err'); if (redraw) draw(); return false; }
   };
   draw();
-  clear(scroll).append(serverPart, serversPart(row, button, message, section), accountPart(), browserPart(), connectionPart());
+  clear(scroll).append(serverPart, movePart(row, button, section), serversPart(row, button, message, section), accountPart(), browserPart(), connectionPart());
 }
 
 const textField = (label, value, placeholder, onSave) => {

@@ -20,7 +20,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, app_platform, auth, channel, documents, followup, hermes_voice, live, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, voice
+from . import agentline, app_platform, auth, channel, documents, followup, hermes_voice, live, move_run, news, owner_input, pictures, platforms, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -975,6 +975,7 @@ def make_app(port: int | None = None) -> web.Application:
     app_platform.register(app)
     pictures.register(app)
     tidy.register(app)
+    move_run.register(app)
     servers.register(app)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)

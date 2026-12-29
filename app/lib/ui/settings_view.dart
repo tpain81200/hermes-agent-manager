@@ -14,6 +14,7 @@ import '../core/models.dart';
 import '../core/native.dart';
 import 'dialogs.dart';
 import 'kit.dart';
+import 'move_section.dart';
 import 'md.dart';
 import 'parts.dart';
 import 'picture.dart';
@@ -338,6 +339,7 @@ class _SettingsViewState extends State<SettingsView> {
               if (s == null && _error == null) const Faint('Loading…', size: 14),
               if (_error != null) Notice('err', 'alert', 'Couldn’t load the settings: $_error'),
               if (s != null) ...[..._assistant(s), ..._voice(app, s), ..._agents(s), ..._server(s)],
+              const MoveSection(key: ValueKey('move')),
               const ServersSection(key: ValueKey('servers')), // keeps what was typed when rows above it change
               ..._account(app),
               ..._device(app),
