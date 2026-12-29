@@ -423,7 +423,7 @@ class Courier:
 
     async def tell(self, profile: str, item: dict) -> None:
         known, sid = await asyncio.to_thread(self._known, profile, item)
-        missed = item["at"] < self.started - WAIT_S and not self.first  # sent while the app was off: nobody told about it
+        missed = item["at"] < self.started and not self.first  # sent while the app was off: nobody told about it
         if known and not missed or not sid or time.time() - item["at"] > OLD_S:
             return
         if item.get("reply_to") and any((profile, sid) in c.watching for c in self.app["browsers"]):
