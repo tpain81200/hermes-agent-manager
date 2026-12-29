@@ -3,8 +3,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:desktop_drop/desktop_drop.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
+import 'package:hermes_agent_manager/core/native.dart';
 import 'package:hermes_agent_manager/main.dart';
 import 'package:hermes_agent_manager/ui/dialogs.dart';
 import 'package:hermes_agent_manager/ui/kit.dart';
@@ -254,6 +256,156 @@ void main() {
     await t.runAsync(() async => app.resumed());
     await settle(t, () => server.readAt['atlas'] == 1767250052.0, 'that it is read now');
     await finish(t);
+  });
+
+  /// The phone's side of lib/core/native.dart. Returns what it was asked; [answer] gives its answers.
+  List<MethodCall> phoneSide(WidgetTester t, [Object? Function(MethodCall c)? answer]) {
+    const channel = MethodChannel('hermes_agent_manager/native');
+    final calls = <MethodCall>[];
+    Native.likePhone = true;
+    Native.route.value = '';
+    t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (c) async {
+      calls.add(c);
+      return answer?.call(c);
+    });
+    addTearDown(() {
+      Native.likePhone = false;
+      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+    return calls;
+  }
+
+  Future<void> fromPhone(WidgetTester t, String method, [Object? value]) =>
+      t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'hermes_agent_manager/native',
+        const StandardMethodCodec().encodeMethodCall(MethodCall(method, value)),
+        (_) {},
+      );
+
+  testWidgets('a call on a phone: the loudspeaker is on, goes off and on, and headphones are shown', (t) async {
+    final calls = phoneSide(t);
+    List<Object?> asked() => [for (final c in calls.where((c) => c.method == 'speaker')) (c.arguments as Map)['on']];
+    for (final size in const [Size(390, 844), Size(320, 568)]) {
+      calls.clear();
+      await launch(t, size: size);
+      await t.tap(find.text('Talk').first);
+      await settle(
+        t,
+        () => find.text('Speaker').evaluate().isNotEmpty && find.text('End').evaluate().isNotEmpty,
+        'the call',
+      );
+      await fromPhone(t, 'route', 'speaker');
+      await t.pump();
+      expect(asked(), isEmpty);
+      await t.tap(find.text('Speaker'));
+      expect(asked(), [false]);
+      await fromPhone(t, 'route', 'earpiece');
+      await t.pump();
+      await t.tap(find.text('Earpiece'));
+      expect(asked(), [false, true]);
+      await fromPhone(t, 'route', 'bluetooth'); // put on in the middle of the call
+      await t.pump();
+      expect(find.text('Bluetooth'), findsOneWidget);
+      expect(find.text('Speaker'), findsNothing);
+      await t.tap(find.text('Hands-free'));
+      await t.pump();
+      expect(find.text('Hold to talk'), findsOneWidget);
+      await t.tap(find.text('Push to talk'));
+      await t.pump();
+      expect(t.takeException(), isNull, reason: 'at $size');
+      await t.tap(find.text('End'));
+      await settle(t, () => find.text('End').evaluate().isEmpty, 'hanging up');
+      await finish(t);
+    }
+  });
+
+  group('shared from another app', () {
+    late Directory dir;
+    late Map<String, Object?>? waiting;
+    late List<MethodCall> calls;
+    Map<String, Object?> share({String? agent}) {
+      final f = File('${dir.path}/0/plan.pdf')..createSync(recursive: true);
+      f.writeAsBytesSync([1, 2, 3]);
+      return {
+        'agent': agent,
+        'text': 'https://example.com/herbs',
+        'files': [
+          {'path': f.path, 'name': 'plan.pdf'},
+        ],
+        'lost': 0,
+      };
+    }
+
+    void begin(WidgetTester t, {String? agent}) {
+      dir = Directory.systemTemp.createTempSync('ham-share-');
+      waiting = share(agent: agent);
+      calls = phoneSide(t, (c) {
+        if (c.method != 'shared') return null;
+        final s = waiting;
+        waiting = null;
+        return s;
+      });
+    }
+
+    Future<void> inComposer(WidgetTester t, String agent) async {
+      await settle(t, () => find.text('plan.pdf').evaluate().isNotEmpty, 'the attachment');
+      expect(app.router.part(0), agent);
+      expect(find.widgetWithText(TextField, 'https://example.com/herbs'), findsOneWidget);
+      await settle(t, () => server.posts['/api/chat/document'] != null, 'the upload');
+      expect(server.posts['/api/chat/document']!.single['profile'], agent);
+      expect(server.ops.where((o) => o['op'] == 'send'), isEmpty); // never by itself
+      expect(app.incoming, isNull);
+      await settle(t, () => !File('${dir.path}/0/plan.pdf').existsSync(), 'that the copy is gone');
+    }
+
+    testWidgets('to an agent: its chat opens with everything ready, and nothing is sent', (t) async {
+      begin(t, agent: 'nova');
+      await launch(t);
+      await inComposer(t, 'nova');
+      final list = (calls.lastWhere((c) => c.method == 'agents').arguments as Map)['list'] as List;
+      expect([for (final a in list) (a as Map)['label']], ['Atlas', 'Nova']);
+      await t.tap(find.byWidgetPredicate((w) => w is Tap && (w.label ?? '').startsWith('Send')).last);
+      await settle(t, () => server.ops.any((o) => o['op'] == 'send'), 'sending it by hand');
+      final sent = server.ops.lastWhere((o) => o['op'] == 'send');
+      expect(sent['text'], startsWith('https://example.com/herbs\n\n[The user sent a document'));
+      await settle(t, () => calls.any((c) => c.method == 'used'), 'telling the share sheet');
+      await t.runAsync(() => app.signOut());
+      await t.pump();
+      expect((calls.lastWhere((c) => c.method == 'agents').arguments as Map)['list'], isEmpty); // signed out
+      await finish(t);
+    });
+
+    testWidgets('to the app: it asks for the agent; while the app runs; and "Close" drops it', (t) async {
+      begin(t);
+      waiting = null;
+      await launch(t);
+      app.router.go('settings');
+      await t.pump();
+      waiting = share();
+      await fromPhone(t, 'shared');
+      await settle(t, () => find.text('Share with…').evaluate().isNotEmpty, 'the question');
+      await t.tap(find.descendant(of: find.byType(DialogFrame), matching: find.text('Atlas')));
+      await inComposer(t, 'atlas');
+      waiting = share();
+      await fromPhone(t, 'shared');
+      await settle(t, () => find.text('Share with…').evaluate().isNotEmpty, 'the question');
+      await t.tap(find.text('Close'));
+      await settle(t, () => !File('${dir.path}/0/plan.pdf').existsSync(), 'that it is dropped');
+      expect(server.posts['/api/chat/document'], hasLength(1));
+      await finish(t);
+    });
+
+    testWidgets('before signing in it waits', (t) async {
+      begin(t, agent: 'atlas');
+      await launch(t, signedIn: false);
+      await t.pump(const Duration(seconds: 1));
+      expect(waiting, isNotNull);
+      await t.enterText(find.byType(TextField).first, server.address);
+      await t.enterText(find.byType(TextField).last, FakeServer.password);
+      await t.tap(find.text('Sign in'));
+      await inComposer(t, 'atlas');
+      await finish(t);
+    });
   });
 
   Finder button(String label) => find.byWidgetPredicate((w) => w is IconBtn && w.label == label);

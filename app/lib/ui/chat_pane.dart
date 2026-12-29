@@ -1042,6 +1042,8 @@ class _ChatPaneState extends State<ChatPane> with Every {
         if (!off)
           Composer(
             draftKey: '${widget.profile}.${widget.sid}',
+            incoming: widget.main && app.incoming?.$1 == widget.profile ? app.incoming!.$2 : null,
+            onIncoming: () => app.setIncoming(null),
             label: 'Message',
             hint: chat.running ? 'Agent is working. Enter queues, Send now steers it in…' : 'Message $label…',
             note:
@@ -1092,6 +1094,7 @@ class _ChatPaneState extends State<ChatPane> with Every {
     _thread.currentState?.toEnd();
     return attempt(() async {
       final said = await chat.send(text, now: now);
+      unawaited(Native.used(widget.profile));
       if (said != null) toast(said, said == 'Sent into the current work' ? 'ok' : '');
     }, before: 'Not sent: ');
   }

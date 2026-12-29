@@ -1,0 +1,36 @@
+# Only checks that the iPhone app compiles. It is not signed, so it cannot be installed; build your own for that (app/README.md).
+name: iOS compiles
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/ios.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - run: flutter pub get
+      - run: flutter build ios --release --no-codesign
+      - name: The share extension is inside, with the app's version and ids
+        run: |
+          APP=build/ios/iphoneos/Runner.app
+          EXT=$APP/PlugIns/ShareExtension.appex
+          for k in CFBundleIdentifier CFBundleShortVersionString CFBundleVersion HAMAppGroup; do
+            echo "$k: $(plutil -extract $k raw $APP/Info.plist) / $(plutil -extract $k raw $EXT/Info.plist)"
+          done
+          test "$(plutil -extract CFBundleVersion raw $APP/Info.plist)" = "$(plutil -extract CFBundleVersion raw $EXT/Info.plist)"
+          test "$(plutil -extract HAMAppGroup raw $APP/Info.plist)" = "$(plutil -extract HAMAppGroup raw $EXT/Info.plist)"
+          test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw $APP/Info.plist)" = "$(plutil -extract HAMScheme raw $EXT/Info.plist)"

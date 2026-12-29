@@ -379,7 +379,9 @@ class FakeServer {
                 if (rows['chat-$a']!.isNotEmpty)
                   'last_message': {
                     'role': newest(a)['role'],
-                    'text': newest(a)['kind'] == 'assistant' ? '${newest(a)['text']}'.split('\n').first : newest(a)['text'],
+                    'text': newest(a)['kind'] == 'assistant'
+                        ? '${newest(a)['text']}'.split('\n').first
+                        : newest(a)['text'],
                     'ts': newest(a)['ts'],
                   },
                 if (keepsRead) 'read_at': readAt[a] ??= (newest(a)['ts'] as num? ?? 0).toDouble(),

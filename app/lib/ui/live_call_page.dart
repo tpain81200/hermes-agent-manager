@@ -40,8 +40,12 @@ Future<void> talkTo(BuildContext context, String profile, {String? sessionId}) a
     );
   } finally {
     _open = false;
+    onCallClosed?.call();
   }
 }
+
+/// Something may have waited for the end of the call.
+VoidCallback? onCallClosed;
 
 bool get liveCallOpen => _open;
 
@@ -71,6 +75,7 @@ class _LiveCallPageState extends State<LiveCallPage> with SingleTickerProviderSt
   @override
   void initState() {
     super.initState();
+    Native.route.value = ''; // not where the last call was
     unawaited(_wake(true));
     unawaited(_begin());
     unawaited(_ticker.start());
@@ -130,7 +135,10 @@ class _LiveCallPageState extends State<LiveCallPage> with SingleTickerProviderSt
         liveCallFromSystem = (what, value) {
           if (what == 'hangUp') _leave();
           if (what == 'mute' && value is bool && value != call.muted) call.setMuted(value);
-          if (what == 'callFailed') call.say('The phone did not accept the call, so the car cannot show it.');
+          if (what == 'callFailed') {
+            call.say('The phone did not accept the call, so the car cannot show it.');
+            unawaited(Native.audio('call')); // then the app decides where it sounds
+          }
         };
         await Native.call(label);
         if (_gone) unawaited(Native.callEnd());
@@ -363,31 +371,40 @@ class _LiveCallPageState extends State<LiveCallPage> with SingleTickerProviderSt
                           ),
                           Padding(
                             padding: EdgeInsets.fromLTRB(16, 12, 16, small ? 12 : 26),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (ptt)
-                                  _HoldButton(call: call, on: state == CallState.hearing)
-                                else
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  if (Native.phone) ...[
+                                    ValueListenableBuilder(
+                                      valueListenable: Native.route,
+                                      builder: (context, route, _) => _SpeakerButton(route, on: call != null),
+                                    ),
+                                    SizedBox(width: ptt ? 10 : 20),
+                                  ],
+                                  if (ptt)
+                                    _HoldButton(call: call, on: state == CallState.hearing)
+                                  else
+                                    _RoundButton(
+                                      icon: muted ? 'micOff' : 'mic',
+                                      label: muted ? 'Unmute' : 'Mute',
+                                      fill: muted ? p.text : p.panel2,
+                                      line: muted ? p.text : p.border2,
+                                      color: muted ? p.bg : p.text,
+                                      onTap: call == null ? null : () => call.setMuted(!call.muted),
+                                    ),
+                                  SizedBox(width: Native.phone ? (ptt ? 10 : 20) : 28),
                                   _RoundButton(
-                                    icon: muted ? 'micOff' : 'mic',
-                                    label: muted ? 'Unmute' : 'Mute',
-                                    fill: muted ? p.text : p.panel2,
-                                    line: muted ? p.text : p.border2,
-                                    color: muted ? p.bg : p.text,
-                                    onTap: call == null ? null : () => call.setMuted(!call.muted),
+                                    icon: 'phoneOff',
+                                    label: call == null ? 'Cancel' : 'End',
+                                    fill: p.red,
+                                    line: p.red,
+                                    color: p.onSolid,
+                                    onTap: _leave,
                                   ),
-                                const SizedBox(width: 28),
-                                _RoundButton(
-                                  icon: 'phoneOff',
-                                  label: call == null ? 'Cancel' : 'End',
-                                  fill: p.red,
-                                  line: p.red,
-                                  color: p.onSolid,
-                                  onTap: _leave,
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ],
@@ -540,8 +557,12 @@ class _RoundButton extends StatelessWidget {
     required this.line,
     required this.color,
     required this.onTap,
+    this.tip,
   });
   final String icon, label;
+
+  /// Said instead of the label by a screen reader.
+  final String? tip;
   final Color fill, line, color;
   final VoidCallback? onTap;
 
@@ -550,7 +571,7 @@ class _RoundButton extends StatelessWidget {
     width: 88,
     child: Tap(
       onTap: onTap,
-      label: label,
+      label: tip ?? label,
       radius: 30,
       builder: (context, _) => ExcludeSemantics(
         child: Column(
@@ -574,6 +595,36 @@ class _RoundButton extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// Lit while the loudspeaker is on. Otherwise it shows where the voice is.
+class _SpeakerButton extends StatelessWidget {
+  const _SpeakerButton(this.route, {required this.on});
+  final String route;
+  final bool on;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.pal, loud = route.isEmpty || route == 'speaker';
+    return Semantics(
+      toggled: loud,
+      child: _RoundButton(
+        icon: 'volume',
+        label: switch (route) {
+          'headphones' => 'Headphones',
+          'bluetooth' => 'Bluetooth',
+          'car' => 'Car',
+          'earpiece' => 'Earpiece',
+          _ => 'Speaker',
+        },
+        tip: loud ? 'Turn the loudspeaker off' : 'Turn the loudspeaker on',
+        fill: loud ? p.text : p.panel2,
+        line: loud ? p.text : p.border2,
+        color: loud ? p.bg : p.text,
+        onTap: on ? () => unawaited(Native.speaker(!loud)) : null,
+      ),
+    );
+  }
 }
 
 class _HoldButton extends StatelessWidget {

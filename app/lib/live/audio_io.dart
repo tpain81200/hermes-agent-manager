@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 import 'package:record/record.dart';
 
+import '../core/native.dart';
+
 class MicException implements Exception {
   MicException(this.message);
   final String message;
@@ -71,7 +73,11 @@ class DeviceMic implements Mic {
       if (!await rec.hasPermission()) {
         throw MicException('The app may not use the microphone. Allow it in the system settings, then try again.');
       }
-      return await rec.startStream(
+      // The app itself decides where the sound goes (Native.audio); the plug-in would put it on the earpiece.
+      final phone = phoneRoutes?.call() ?? false;
+      await rec.ios?.manageAudioSession(false);
+      await Native.audio(call ? 'call' : 'record', phone: phone);
+      final pcm = await rec.startStream(
         RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: 16000,
@@ -80,14 +86,13 @@ class DeviceMic implements Mic {
           noiseSuppress: true,
           autoGain: call,
           androidConfig: call
-              ? AndroidRecordConfig(
-                  audioSource: AndroidAudioSource.voiceCommunication,
-                  audioManagerMode: AudioManagerMode.modeInCommunication,
-                  speakerphone: !(phoneRoutes?.call() ?? false),
-                )
+              ? const AndroidRecordConfig(audioSource: AndroidAudioSource.voiceCommunication, manageBluetooth: false)
               : const AndroidRecordConfig(),
         ),
       );
+      // Echo cancellation can move the sound to the earpiece when it starts.
+      if (call) await Native.audio('call', phone: phone);
+      return pcm;
     } on MicException {
       await stop();
       rethrow;
@@ -113,6 +118,7 @@ class DeviceMic implements Mic {
     } on Exception {
       // It was not running.
     }
+    await Native.audio('end');
   }
 }
 
@@ -122,8 +128,11 @@ class DeviceSound implements Sound {
 
   @override
   Future<void> open({required bool call}) async {
-    // Android removes the echo of sound marked as voice communication only, so a call opens the device that way.
-    if (_engine.isInitialized && (!Platform.isAndroid || _forCall == call)) return;
+    // On iOS before the device opens: it takes over what the app has set. On Android the microphone does it for a call.
+    if (!call || Platform.isIOS) await Native.audio(call ? 'call' : 'play');
+    // Android removes the echo of sound marked as voice communication only, so a call opens the device that way. iOS can
+    // stop a device when a call ends.
+    if (_engine.isInitialized && (!Native.phone || _forCall == call)) return;
     if (_engine.isInitialized) await _engine.deinitAsync();
     await _engine.init(
       sampleRate: 24000,

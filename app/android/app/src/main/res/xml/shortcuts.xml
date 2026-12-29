@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The agents as direct targets in the share sheet (Share.kt adds them). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="dev.hermesagentmanager.hermes_agent_manager.ShareActivity">
+        <data android:mimeType="text/*"/>
+        <data android:mimeType="image/*"/>
+        <data android:mimeType="application/*"/>
+        <category android:name="dev.hermesagentmanager.hermes_agent_manager.category.AGENT"/>
+    </share-target>
+</shortcuts>

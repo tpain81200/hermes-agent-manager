@@ -105,6 +105,26 @@ class MainActivity : FlutterActivity() {
                 "waitEnd" -> result.success(stop(WaitService::class.java))
                 "call" -> result.success(Build.VERSION.SDK_INT >= 26 && start(app, CallService::class.java, text))
                 "callEnd" -> result.success(stop(CallService::class.java))
+                "audio" -> {
+                    when (call.argument<String>("use")) {
+                        "call" -> AudioRoute.begin(app, call.argument<Boolean>("phone") == true)
+                        "end" -> AudioRoute.end()
+                    }
+                    result.success(null)
+                }
+                "speaker" -> {
+                    AudioRoute.speaker(call.argument<Boolean>("on") == true)
+                    result.success(null)
+                }
+                "shared" -> result.success(Share.next())
+                "agents" -> {
+                    Share.agents(app, call.argument<List<Map<String, Any?>>>("list").orEmpty())
+                    result.success(null)
+                }
+                "used" -> {
+                    Share.used(app, call.argument<String>("id") ?: "")
+                    result.success(null)
+                }
                 // The page of the notification that opened the app.
                 "opened" -> result.success(current?.takePage())
                 else -> result.notImplemented()
@@ -117,6 +137,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (current == null && !flutterEngine.dartExecutor.isExecutingDart) Share.tidy(applicationContext)
         current = this
         val app = applicationContext
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hermes_agent_manager/native")
@@ -124,10 +145,14 @@ class MainActivity : FlutterActivity() {
         channel.setMethodCallHandler { call, result -> handle(app, call, result) }
         // The app ran on without a window: it does not ask for the page again.
         if (flutterEngine.dartExecutor.isExecutingDart) takePage()?.let { channel.invokeMethod("open", it) }
+        Share.take(this, intent)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
-        if (current === this) toApp?.invokeMethod("hangUp", null) // a call needs its window
+        if (current === this) {
+            toApp?.invokeMethod("hangUp", null) // a call needs its window
+            AudioRoute.end()
+        }
         stopService(Intent(this, CallService::class.java))
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -144,6 +169,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        Share.take(this, intent)
         takePage()?.let { toApp?.invokeMethod("open", it) }
     }
 

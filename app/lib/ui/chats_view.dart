@@ -24,6 +24,35 @@ Future<void> startChat(BuildContext context, String profile) async {
   }, before: 'Could not start a conversation: ');
 }
 
+Future<String?> pickAgent(BuildContext context, String title, List<Agent> agents) => showBox<String>(
+  context,
+  (context) => DialogFrame(
+    title: title,
+    buttons: [Btn('Close', kind: Kind.primary, onTap: () => Navigator.pop(context))],
+    body: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final a in agents)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Panel(
+              radius: 8,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              onTap: () => Navigator.pop(context, a.id),
+              child: Row(
+                children: [
+                  AgentAvatar(a.id, sm: true),
+                  const SizedBox(width: 8),
+                  Text(a.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  ),
+);
+
 class ChatsMain extends StatelessWidget {
   const ChatsMain({super.key});
 
@@ -109,34 +138,7 @@ class _ChatsListState extends State<ChatsList> with Every {
   Future<void> _new() async {
     final agents = _app.agents;
     if (agents.length < 2) return startChat(context, agents.firstOrNull?.id ?? 'default');
-    final id = await showBox<String>(
-      context,
-      (context) => DialogFrame(
-        title: 'New conversation with…',
-        buttons: [Btn('Close', kind: Kind.primary, onTap: () => Navigator.pop(context))],
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final a in agents)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Panel(
-                  radius: 8,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  onTap: () => Navigator.pop(context, a.id),
-                  child: Row(
-                    children: [
-                      AgentAvatar(a.id, sm: true),
-                      const SizedBox(width: 8),
-                      Text(a.label, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    ],
-                  ),
-                ),
-              ),
-          ],
-        ),
-      ),
-    );
+    final id = await pickAgent(context, 'New conversation with…', agents);
     if (id != null && mounted) await startChat(context, id);
   }
 

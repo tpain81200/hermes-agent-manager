@@ -401,8 +401,7 @@ class AppState extends ChangeNotifier {
   /// Up to when each agent's main conversation was read, as far as the server knows. It counts on every device; the copy
   /// in the preferences covers the time without a connection.
   final _readAt = <String, double>{};
-  double _read(String profile) =>
-      math.max(_readAt[profile] ?? 0, prefs.get<num>('chats.seen.$profile', 0).toDouble());
+  double _read(String profile) => math.max(_readAt[profile] ?? 0, prefs.get<num>('chats.seen.$profile', 0).toDouble());
 
   void _heardRead(String profile, Object? at) {
     if (at is num && at > (_readAt[profile] ?? 0)) _readAt[profile] = at.toDouble();
@@ -682,6 +681,13 @@ class AppState extends ChangeNotifier {
   bool get looking => !_hidden;
 
   // ------------------------------------------------------------------------------------------ conversations
+
+  /// What another app shared, for the composer of this agent's main conversation. Nothing is sent by itself.
+  (String profile, Shared what)? incoming;
+  void setIncoming((String, Shared)? s) {
+    incoming = s;
+    notifyListeners();
+  }
 
   /// The shared controller of a conversation. Pair every call with [release].
   ChatController acquire(String profile, String sessionId) {

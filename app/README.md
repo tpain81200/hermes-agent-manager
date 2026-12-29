@@ -39,8 +39,25 @@ For a store, sign the Android app with your own key: put `storeFile`, `storePass
 `ci/app.yml` is a GitHub Actions workflow that checks the code and builds all five. Copy it to `.github/workflows/` of
 the repository to use it.
 
+### Your own iPhone build
+
+GitHub checks with every change that the iPhone app compiles, without signing it. To install it you build it yourself:
+
+1. Set your own `APP_BUNDLE_ID` in the build settings of the *project* Runner (three places in
+   `ios/Runner.xcodeproj/project.pbxproj`). The ids of the app, the share extension and their app group follow from it. Do not
+   change the bundle identifier of the single targets any more.
+2. Choose your team for **both** targets, Runner and ShareExtension. Xcode then registers the app group `group.<APP_BUNDLE_ID>`.
+
+The app group is how the share extension hands files to the app. If your account cannot sign it, delete
+`CODE_SIGN_ENTITLEMENTS` from both targets: everything else works, and the entry in the share sheet says why it does not.
+
 ## Good to know
 
+- **Sharing from other apps** (Android, iOS): text, links, pictures and files (up to 10) land in the composer of the agent you choose. You
+  send it yourself. On Android your agents are in the share sheet directly. On iOS the system suggests an agent after
+  you have written to it in the app, and decides itself when; otherwise share to the app and choose the agent there.
+- **Loudspeaker** (Android, iOS): a Live call uses it unless headphones, Bluetooth or a car is connected. The button in the call
+  switches it. Voice notes always play aloud, or on what is connected.
 - Interrupting by voice needs echo cancellation. The app asks for it on Android, iOS and macOS. Linux and Windows do not
   have it here, so there it is off by default and a tap on the circle interrupts. With headphones you can turn it on.
 - The screen stays on during a call. In the background a call only goes on with the setting *show it in the car* (Android, iOS).

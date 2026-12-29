@@ -8,8 +8,8 @@ Checked in December 2026.
 | CarPlay | The same, through iOS CallKit | The same setting, and an iOS app you build yourself |
 | An app icon in the car that starts a call | Not built, see below | |
 
-**State: prepared, not tried in a car.** The Android part compiles and is in the app. The iOS part is written but has never been compiled,
-because that needs a Mac. Neither has run in a real car or on a phone, so the setting is off by default. Start the call on the phone before
+**State: prepared, not tried in a car.** The Android part compiles and is in the app. The iOS part is checked
+to compile, nothing more. Neither has run in a real car or on a phone, so the setting is off by default. Start the call on the phone before
 you drive.
 
 How it works: Android and iOS let any app register a call with the phone (Core-Telecom on Android 8 and newer, CallKit on iOS). The car

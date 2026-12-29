@@ -186,7 +186,13 @@ void main() {
       Session main() => app.sessions.firstWhere((s) => s.profile == 'atlas' && s.pinned);
       expect(app.unread(main()), isFalse);
       Future<void> news(num at, {String role = 'assistant'}) async {
-        server.rows['chat-atlas']!.add({'id': 60 + at.toInt() % 100, 'role': role, 'kind': role, 'text': 'At $at', 'ts': at});
+        server.rows['chat-atlas']!.add({
+          'id': 60 + at.toInt() % 100,
+          'role': role,
+          'kind': role,
+          'text': 'At $at',
+          'ts': at,
+        });
         await app.loadSessions();
       }
 

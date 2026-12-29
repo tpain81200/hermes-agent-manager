@@ -463,6 +463,9 @@ class Avatar extends StatelessWidget {
   final bool sm;
   final String? dot, text;
 
+  /// The same colour outside the app, in the share sheet.
+  static Color colorOf(int index) => _colors[(index < 0 ? 0 : index) % _colors.length].last;
+
   static const _colors = [
     [Color(0xFFF2B8A1), Color(0xFFD97757)],
     [Color(0xFFCFE3C2), Color(0xFF7AA65F)],

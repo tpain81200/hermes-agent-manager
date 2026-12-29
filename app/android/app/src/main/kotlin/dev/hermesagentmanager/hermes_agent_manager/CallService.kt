@@ -1,5 +1,6 @@
 package dev.hermesagentmanager.hermes_agent_manager
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
@@ -19,7 +20,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -32,6 +32,12 @@ class CallService : Service() {
     private var control: CallControlScope? = null
     private var started = false
 
+    /** Where it can sound and does. The loudspeaker is wanted; [forced] also with a car or headset. */
+    private var all = emptyList<CallEndpointCompat>()
+    private var here: CallEndpointCompat? = null
+    private var loud = true
+    private var forced = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -43,6 +49,7 @@ class CallService : Service() {
         foreground(name)
         if (!started) {
             started = true
+            running = this
             scope.launch { register(name) }
         }
         return START_NOT_STICKY
@@ -75,10 +82,21 @@ class CallService : Service() {
                 control = this
                 launch {
                     setActive()
-                    // Without a car or headset an agent talks through the loudspeaker, not the earpiece.
-                    val all = availableEndpoints.first()
-                    if (all.none { it.type == CallEndpointCompat.TYPE_BLUETOOTH || it.type == CallEndpointCompat.TYPE_WIRED_HEADSET }) {
-                        all.firstOrNull { it.type == CallEndpointCompat.TYPE_SPEAKER }?.let { requestEndpointChange(it) }
+                    availableEndpoints.collect { now ->
+                        if (now.any { near(it) && it !in all }) forced = false // what was just connected is meant to be used
+                        all = now
+                        route()
+                    }
+                }
+                launch {
+                    currentCallEndpoint.collect {
+                        here = it
+                        tell("route", when (it.type) {
+                            CallEndpointCompat.TYPE_SPEAKER -> "speaker"
+                            CallEndpointCompat.TYPE_EARPIECE -> "earpiece"
+                            CallEndpointCompat.TYPE_BLUETOOTH -> "bluetooth"
+                            else -> "headphones"
+                        })
                     }
                 }
                 launch {
@@ -94,6 +112,17 @@ class CallService : Service() {
         }
     }
 
+    private fun near(e: CallEndpointCompat) = e.type == CallEndpointCompat.TYPE_BLUETOOTH || e.type == CallEndpointCompat.TYPE_WIRED_HEADSET
+
+    /** Without a car or headset an agent talks through the loudspeaker, not the earpiece. */
+    private suspend fun CallControlScope.route() {
+        fun of(type: Int) = all.firstOrNull { it.type == type }
+        val headset = here?.takeIf { near(it) && it in all } ?: of(CallEndpointCompat.TYPE_BLUETOOTH) ?: of(CallEndpointCompat.TYPE_WIRED_HEADSET)
+        val to = if (forced || (loud && headset == null)) of(CallEndpointCompat.TYPE_SPEAKER)
+        else headset ?: of(CallEndpointCompat.TYPE_EARPIECE) ?: of(CallEndpointCompat.TYPE_SPEAKER)
+        if (to != null && to != here) requestEndpointChange(to)
+    }
+
     private fun tell(what: String, value: Any?) = MainActivity.toApp?.invokeMethod(what, value)
 
     private fun hungUp() {
@@ -102,6 +131,7 @@ class CallService : Service() {
     }
 
     override fun onDestroy() {
+        if (running === this) running = null
         val c = control
         control = null
         if (c == null) scope.cancel()
@@ -112,7 +142,20 @@ class CallService : Service() {
         super.onDestroy()
     }
 
-    private companion object {
-        const val HANG_UP = "hang_up"
+    companion object {
+        private const val HANG_UP = "hang_up"
+
+        @SuppressLint("StaticFieldLeak") // cleared when the service ends
+        private var running: CallService? = null
+
+        /** The button in the call. False when the phone's call system has no part in this call. */
+        fun speaker(on: Boolean): Boolean {
+            val s = if (Build.VERSION.SDK_INT >= 26) running else null
+            val c = s?.control ?: return false
+            s.loud = on
+            s.forced = on
+            s.scope.launch { with(s) { c.route() } }
+            return true
+        }
     }
 }

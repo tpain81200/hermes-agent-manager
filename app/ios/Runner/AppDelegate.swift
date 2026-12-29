@@ -1,3 +1,4 @@
+import AVFAudio
 import CallKit
 import Flutter
 import UIKit
@@ -32,6 +33,7 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
   private var call: UUID?
   private var page: String?
   private var task = UIBackgroundTaskIdentifier.invalid
+  private lazy var audio = AudioRoute { [weak self] route in self?.channel.invokeMethod("route", arguments: route) }
 
   init(_ messenger: FlutterBinaryMessenger) {
     channel = FlutterMethodChannel(name: "hermes_agent_manager/native", binaryMessenger: messenger)
@@ -97,6 +99,20 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
         calls.request(CXTransaction(action: CXEndCallAction(call: id))) { _ in }
       }
       result(nil)
+    case "audio":
+      audio.use(a["use"] as? String ?? "")
+      result(nil)
+    case "speaker":
+      audio.setSpeaker(a["on"] as? Bool ?? true)
+      result(nil)
+    case "shared":
+      result(Share.next())
+    case "agents":
+      Share.offer(a["list"] as? [[String: Any]] ?? [])
+      result(nil)
+    case "used":
+      Share.used(a["id"] as? String ?? "")
+      result(nil)
     case "opened":
       result(page)
       page = nil
@@ -117,6 +133,9 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
     if call != nil { channel.invokeMethod("hangUp", arguments: nil) }
     call = nil
   }
+
+  /// CallKit has just switched the sound on, on the earpiece.
+  func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) { audio.apply() }
 
   func provider(_ provider: CXProvider, perform action: CXStartCallAction) { action.fulfill() }
 

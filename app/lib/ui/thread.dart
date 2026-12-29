@@ -3,6 +3,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show FileSystemException;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -12,6 +13,7 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind, kPrimaryButton;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/native.dart';
 import '../live/audio_io.dart' hide Clip;
 import '../live/live_core.dart';
 import 'dialogs.dart';
@@ -780,7 +782,15 @@ class Composer extends StatefulWidget {
     this.onLive,
     required this.nowTip,
     required this.stopTip,
+    this.incoming,
+    this.onIncoming,
   });
+
+  /// Shared from another app: put into the text field and attached as soon as the conversation is ready.
+  final Shared? incoming;
+
+  /// It was taken.
+  final VoidCallback? onIncoming;
   final String draftKey, hint, label, note, attachTip, typesLabel, nowTip, stopTip;
 
   /// Null: a spinner.
@@ -822,6 +832,42 @@ class _ComposerState extends State<Composer> {
     super.initState();
     _focus.addListener(_redraw);
     _text.addListener(_typed);
+    _receive();
+  }
+
+  @override
+  void didUpdateWidget(Composer old) {
+    super.didUpdateWidget(old);
+    _receive();
+  }
+
+  Shared? _received;
+
+  void _receive() {
+    final s = widget.incoming;
+    if (s == null || widget.blocked || identical(s, _received)) return;
+    _received = s;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return; // the next composer takes it
+      widget.onIncoming?.call();
+      if (s.text.isNotEmpty) {
+        final was = _text.text.trimRight(), all = was.isEmpty ? s.text : '$was\n${s.text}';
+        _text.value = TextEditingValue(
+          text: all,
+          selection: TextSelection.collapsed(offset: all.length),
+        );
+      }
+      _focus.requestFocus();
+      if (s.lost > 0)
+        toast('${s.lost == 1 ? 'A file' : '${s.lost} files'} could not be read from the other app', 'err');
+      try {
+        await _take([for (final f in s.files) XFile(f.path, name: f.name)]);
+      } on FileSystemException {
+        toast('A shared file is no longer there', 'err');
+      } finally {
+        s.forget();
+      }
+    });
   }
 
   @override
