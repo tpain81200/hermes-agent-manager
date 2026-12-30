@@ -51,7 +51,9 @@ MAX_CREATED_PER_WINDOW = 20      # per profile
 RATE_WINDOW = 600                # seconds
 MAX_SECRET_LEN = 4096
 MAX_OUTPUT_LEN = 4000
-MAX_LINE = 16 * 1024
+MAX_LINE = 64 * 1024
+MAX_ACTION_LEN = 12_000           # the exact action on an approval card: refused when longer, never cut
+MAX_APPROVALS_PER_WINDOW = 60    # per profile; counted apart from the other requests
 RECENT_KEEP = 20
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
 _CTRL_RE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
@@ -93,16 +95,19 @@ class Request:
     status: str = "pending"
     finished: float = 0.0
     future: asyncio.Future = field(default=None, repr=False)
+    approval: bool = False           # a yes/no about one exact action: shown with Approve and Deny
+    handler: object = field(default=None, repr=False)  # async callable(yes): answers an approval that Hermes itself asks for
 
     def public(self) -> dict:
         """What the browser may see. Never contains an answer."""
         return {"id": self.id, "profile": self.profile, "label_profile": config.PROFILE_LABELS.get(self.profile, self.profile),
                 "kind": self.kind, "label": self.label, "purpose": self.purpose, "command": self.command,
-                "watch_for": self.watch_for, "created": self.created, "expires": self.expires, "status": self.status}
+                "watch_for": self.watch_for, "created": self.created, "expires": self.expires, "status": self.status,
+                "approval": self.approval}
 
     def summary(self) -> dict:
         return {"id": self.id, "profile": self.profile, "label_profile": config.PROFILE_LABELS.get(self.profile, self.profile),
-                "kind": self.kind, "label": self.label, "status": self.status, "finished": self.finished}
+                "kind": self.kind, "label": self.label, "status": self.status, "finished": self.finished, "approval": self.approval}
 
 
 # ----------------------------------------------------------------------------------------------- tokens
@@ -181,6 +186,7 @@ class Broker:
         self.recent: list[dict] = []
         self.created_at: dict[str, list[float]] = {}
         self.notify = notify            # async callable(snapshot) -> None
+        self.opened = None              # async callable(request): a new approval, for a notification
         self.server: asyncio.AbstractServer | None = None
         self.check_environ = check_environ
 
@@ -252,6 +258,28 @@ class Broker:
             except Exception:  # noqa: BLE001
                 log.warning("owner-input notify failed")
 
+    async def _tell_opened(self, r: Request):
+        if self.opened:
+            try:
+                await self.opened(r)
+            except Exception:  # noqa: BLE001
+                log.warning("notification for an approval failed", exc_info=True)
+
+    # ------------------------------------------------------------------ approvals of Hermes itself (server/approvals.py)
+    async def put(self, profile: str, label: str, action: str, expires: float, handler, tell: bool = True) -> Request:
+        now = time.time()
+        r = Request(id=secrets.token_urlsafe(18), profile=profile, kind="confirm", label=label, purpose=action, command="", watch_for="",
+                    created=now, expires=expires, pid=0, approval=True, handler=handler)
+        self.pending[r.id] = r
+        await self._changed()
+        if tell:
+            await self._tell_opened(r)
+        return r
+
+    async def withdraw(self, r: Request):
+        if r.status == "pending" and self._finish(r, "expired" if time.time() >= r.expires - 2 else "closed", {}):
+            await self._changed()
+
     def _finish(self, r: Request, status: str, result: dict) -> bool:
         if r.status != "pending":
             return False
@@ -266,15 +294,16 @@ class Broker:
         return True
 
     # ------------------------------------------------------------------ agent side (unix socket)
-    def _rate_ok(self, profile: str) -> str | None:
+    def _rate_ok(self, profile: str, approval: bool = False) -> str | None:
         now = time.time()
-        hist = [t for t in self.created_at.get(profile, []) if now - t < RATE_WINDOW]
-        self.created_at[profile] = hist
-        if len(hist) >= MAX_CREATED_PER_WINDOW:
+        key = f"{profile} approvals" if approval else profile
+        hist = [t for t in self.created_at.get(key, []) if now - t < RATE_WINDOW]
+        self.created_at[key] = hist
+        if len(hist) >= (MAX_APPROVALS_PER_WINDOW if approval else MAX_CREATED_PER_WINDOW):
             return "too many requests from this agent in the last 10 minutes; try again later"
-        if sum(1 for r in self.pending.values() if r.profile == profile) >= MAX_PENDING_PER_PROFILE:
+        if sum(1 for r in self.pending.values() if r.profile == profile and not r.handler and r.approval == approval) >= MAX_PENDING_PER_PROFILE:
             return "this agent already has the maximum number of requests waiting for the owner"
-        if len(self.pending) >= MAX_PENDING_TOTAL:
+        if sum(1 for r in self.pending.values() if not r.handler) >= MAX_PENDING_TOTAL:
             return "too many requests are waiting for the owner"
         return None
 
@@ -294,7 +323,10 @@ class Broker:
             raise InputError("refused: bad or missing profile token", 403)
         if self.check_environ:
             env_profile = profile_from_environ(peer[0])
-            if env_profile and env_profile != profile:
+            # The gateway runs the plugins of every agent in one process that has the main home. From there only an approval
+            # is accepted for another agent: it gives nothing back but the owner's yes or no.
+            served = env_profile == "default" and msg.get("op") == "confirm" and msg.get("style") == "approval"
+            if env_profile and env_profile != profile and not served:
                 raise InputError("refused: the request names a different profile than the process runs under", 403)
         op = msg.get("op")
         if op == "ping":
@@ -306,13 +338,16 @@ class Broker:
         except (TypeError, ValueError):
             raise InputError("timeout must be a number of seconds")
         timeout = max(MIN_TIMEOUT, min(MAX_TIMEOUT, timeout))
-        f = {"profile": profile, "kind": op, "timeout": timeout,
-             "label": _clean(msg.get("label"), 200), "purpose": _clean(msg.get("purpose"), 600, multiline=True),
+        approval = op == "confirm" and msg.get("style") == "approval"
+        f = {"profile": profile, "kind": op, "timeout": timeout, "approval": approval, "label": _clean(msg.get("label"), 200),
+             "purpose": _clean(msg.get("purpose"), MAX_ACTION_LEN if approval else 600, multiline=True),
              "command": _clean(msg.get("command"), 4000, multiline=True), "watch_for": _clean(msg.get("watch_for"), 200)}
         if op == "terminal" and not f["command"]:
             raise InputError("a terminal request needs --command")
         if op != "terminal" and not f["label"]:
             raise InputError("a request needs --label (the text shown to the owner)")
+        if approval and not f["purpose"]:
+            raise InputError("an approval needs the exact action in purpose")
         if op == "terminal" and not f["label"]:
             f["label"] = "Please run this command in your terminal"
         return op, f
@@ -339,21 +374,23 @@ class Broker:
             if op == "ping":
                 await self._send(writer, {"ok": True, "profile": f["profile"]})
                 return
-            why = self._rate_ok(f["profile"])
+            why = self._rate_ok(f["profile"], f["approval"])
             if why:
                 await self._send(writer, {"ok": False, "error": why})
                 return
             now = time.time()
-            self.created_at.setdefault(f["profile"], []).append(now)
+            self.created_at.setdefault(f"{f['profile']} approvals" if f["approval"] else f["profile"], []).append(now)
             req = Request(id=secrets.token_urlsafe(18), profile=f["profile"], kind=f["kind"], label=f["label"],
                           purpose=f["purpose"], command=f["command"], watch_for=f["watch_for"], created=now,
-                          expires=now + f["timeout"], pid=peer[0] if peer else 0,
+                          expires=now + f["timeout"], pid=peer[0] if peer else 0, approval=f["approval"],
                           future=asyncio.get_running_loop().create_future())
             self.pending[req.id] = req
             log.info("owner-input request %s… created profile=%s kind=%s timeout=%ds", req.id[:6], req.profile,
                      req.kind, f["timeout"])
             await self._send(writer, {"ok": True, "id": req.id, "expires": req.expires})
             await self._changed()
+            if req.approval:
+                await self._tell_opened(req)
 
             eof = asyncio.ensure_future(reader.read(1))   # the helper never sends more: data or EOF = it went away
             try:
@@ -407,7 +444,7 @@ class Broker:
             self._finish(r, "expired", {"status": "expired"})
             await self._changed()
             raise InputError("this request has expired", 410)
-        if action == "cancel":
+        if action == "cancel" and not r.handler:
             self._finish(r, "cancelled", {"status": "cancelled", "by": "owner"})
         elif action == "secret":
             if r.kind != "secret":
@@ -432,7 +469,21 @@ class Broker:
             if r.kind != "confirm":
                 raise InputError("this request is not a yes/no question")
             yes = body.get("answer") is True
+            if r.handler:  # out of the list first, so that a second tap finds nothing
+                self.pending.pop(r.id, None)
+                r.status = "answering"
+                try:
+                    await r.handler(yes)
+                    r.status = "pending"
+                except InputError:
+                    r.status = "pending"
+                    self._finish(r, "failed", {})
+                    await self._changed()
+                    raise
             self._finish(r, "answered", {"status": "answered", "answer": "yes" if yes else "no"})
+            if r.approval:
+                self.recent[0]["status"] = "approved" if yes else "denied"
+                log.info("approval %s… %s by the owner", r.id[:6], self.recent[0]["status"])
         else:
             raise InputError("unknown action")
         await self._changed()

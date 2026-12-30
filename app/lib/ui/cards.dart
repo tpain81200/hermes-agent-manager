@@ -234,7 +234,7 @@ class _OwnerCardState extends State<OwnerCard> with Every {
                       child: Text(switch (r.kind) {
                         'secret' => 'Private input',
                         'terminal' => 'Run in your terminal',
-                        _ => 'Approval',
+                        _ => r.approval ? 'Approval' : 'Question',
                       }, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: p.accentFg)),
                     ),
                   ],
@@ -250,7 +250,9 @@ class _OwnerCardState extends State<OwnerCard> with Every {
             if (r.purpose.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(r.purpose, style: TextStyle(fontSize: 13, color: p.text2)),
+                child: r.approval
+                    ? Pre(r.purpose, wrap: true, maxHeight: 260)
+                    : Text(r.purpose, style: TextStyle(fontSize: 13, color: p.text2)),
               ),
             ...switch (r.kind) {
               'secret' => [
@@ -371,8 +373,16 @@ class _OwnerCardState extends State<OwnerCard> with Every {
               ],
               _ => [
                 row([
-                  btn('No', Kind.plain, () => _send({'action': 'confirm', 'answer': false})),
-                  btn('Yes', Kind.primary, () => _send({'action': 'confirm', 'answer': true})),
+                  btn(
+                    r.approval ? 'Deny' : 'No',
+                    r.approval ? Kind.danger : Kind.plain,
+                    () => _send({'action': 'confirm', 'answer': false}),
+                  ),
+                  btn(
+                    r.approval ? 'Approve' : 'Yes',
+                    Kind.primary,
+                    () => _send({'action': 'confirm', 'answer': true}, r.approval ? 'Approved, once' : null, 'ok'),
+                  ),
                 ]),
               ],
             },
@@ -436,7 +446,7 @@ Future<void> showOwnerRequests(BuildContext context) => showBox<void>(context, w
                       style: TextStyle(
                         fontSize: 11,
                         color: switch (x['status']) {
-                          'answered' || 'done' => p.green,
+                          'answered' || 'approved' || 'done' => p.green,
                           'failed' || 'expired' => p.amber,
                           _ => null,
                         },

@@ -525,6 +525,40 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('an approval from anywhere: on every page, in full, one tap', (t) async {
+    await launch(t);
+    await settle(t, () => app.online, 'the connection');
+    final long = 'POST /messages\n${'To 555-0100: ready\n' * 80}LAST LINE';
+    server.push({
+      'type': 'owner_input',
+      'now': DateTime.now().millisecondsSinceEpoch / 1000,
+      'pending': [
+        {
+          'id': 'ap-1',
+          'profile': 'atlas',
+          'label_profile': 'Atlas',
+          'kind': 'confirm',
+          'approval': true,
+          'label': 'Send a message to one person',
+          'purpose': long,
+          'expires': DateTime.now().millisecondsSinceEpoch / 1000 + 200,
+        },
+      ],
+    });
+    await settle(t, () => find.textContaining('Atlas needs you: Send a message').evaluate().isNotEmpty, 'the banner');
+    await t.tap(find.textContaining('Atlas needs you: Send a message'));
+    await settle(t, () => find.text('Approve').evaluate().isNotEmpty, 'the card');
+    expect(find.text(long), findsOneWidget);
+    expect(find.text('Deny').hitTestable(), findsOneWidget);
+    await t.tap(find.text('Approve').hitTestable());
+    await settle(t, () => server.posts['/api/owner-input/respond']?.isNotEmpty ?? false, 'the answer');
+    expect(server.posts['/api/owner-input/respond'], [
+      {'id': 'ap-1', 'profile': 'atlas', 'action': 'confirm', 'answer': true},
+    ]);
+    await settle(t, () => app.ownerRequests.isEmpty, 'the empty list');
+    await finish(t);
+  });
+
   testWidgets('news: told once, not for the open conversation, and a tap opens the page', (t) async {
     await launch(t);
     await settle(t, () => app.prefs.get<num>('news.last', 0) > 0 || app.online, 'the connection');

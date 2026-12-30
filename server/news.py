@@ -19,7 +19,7 @@ from urllib.parse import quote
 from aiohttp import web
 
 from . import config, cron, live, pictures, platforms, redact
-from .followup import Followup
+from .followup import Followup, push
 from .gateway_bridge import GatewayError
 
 log = logging.getLogger("ham.news")
@@ -82,14 +82,29 @@ class Desk:
 
     async def add(self, kind: str, profile: str, title: str, text: str, *, sid: str = "", job: str = "") -> None:
         page = chat_page(profile, sid) if sid else f"cron/job/{profile}/{quote(job, safe='')}"
-        await self.publish({"kind": kind, "profile": profile, "session_id": sid, "label": config.PROFILE_LABELS.get(profile, profile),
+        entry = await self.publish({"kind": kind, "profile": profile, "session_id": sid, "label": config.PROFILE_LABELS.get(profile, profile),
                             "title": title, "text": _short(text), "picture": pictures.version(profile), "page": page, "tag": f"{profile}:{sid or job}"})
+        if kind == "waiting":
+            self._push(entry)
 
-    async def publish(self, entry: dict, own: bool = False) -> None:
+    async def approval(self, profile: str, sid: str, text: str, rid: str) -> None:
+        """An approval that is in the list of requests, not in the conversation `sid`; with a tag of its own, so no reply replaces it."""
+        label = config.PROFILE_LABELS.get(profile, profile)
+        self._push(await self.publish({"kind": "waiting", "profile": profile, "session_id": sid, "label": label, "title": f"{label} needs your approval",
+                                       "text": _short(text), "picture": pictures.version(profile),
+                                       "page": chat_page(profile, sid) if sid else f"chats/{profile}", "tag": f"approval:{rid}"}))
+
+    def _push(self, entry: dict) -> None:
+        """Somebody waits for the owner: also to browsers that are closed."""
+        if push:
+            self._spawn(push.send_all({k: entry[k] for k in ("id", "at", "kind", "profile", "session_id", "label", "title", "text", "picture")}))
+
+    async def publish(self, entry: dict, own: bool = False) -> dict:
         """Our own news, or (own=True, not told to other servers) news of an added one: the time is always this server's."""
         entry = {**entry, "id": uuid.uuid4().hex, "at": time.time()}
         self.news = [n for n in self.news if n["at"] > time.time() - KEEP_S][-(KEEP - 1):] + [entry]
         await self.app["broadcast"](self.app, {"type": "news", "notice": entry}, own=own)
+        return entry
 
     # ------------------------------------------------------------------ looking
 

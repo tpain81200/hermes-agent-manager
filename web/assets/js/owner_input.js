@@ -98,10 +98,10 @@ export function card(r, { compact = false } = {}) {
   const left = el('span', { class: 'oi-left', text: `expires in ${fmtLeft(r.expires - now())}` });
   node.append(el('div', { class: 'oi-head' },
     avatarFor(r.profile, r.label_profile, 'sm'),
-    el('div', { class: 'oi-who' }, el('b', { text: r.label_profile }), el('span', { class: 'oi-tag', text: KIND_TAG[r.kind] || r.kind })),
+    el('div', { class: 'oi-who' }, el('b', { text: r.label_profile }), el('span', { class: 'oi-tag', text: r.kind === 'confirm' && !r.approval ? 'Question' : KIND_TAG[r.kind] || r.kind })),
     el('span', { class: 'spacer' }), icon('clock'), left));
   node.append(el('div', { class: 'oi-label', text: r.label }));
-  if (r.purpose) node.append(el('div', { class: 'oi-purpose', text: r.purpose }));
+  if (r.purpose) node.append(el('div', { class: `oi-purpose${r.approval ? ' oi-action' : ''}`, text: r.purpose, tabindex: r.approval ? '0' : null }));
 
   if (r.kind === 'secret') {
     const input = el('input', { class: 'input oi-secret', type: 'password', autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off',
@@ -151,9 +151,9 @@ export function card(r, { compact = false } = {}) {
       share,
       el('div', { class: 'oi-actions' }, cancel, failed, run, worked));
   } else {
-    const yes = el('button', { class: 'btn primary oi-yes', type: 'button' }, 'Yes');
-    const no = el('button', { class: 'btn oi-no', type: 'button' }, 'No');
-    yes.addEventListener('click', () => respond(r, { action: 'confirm', answer: true }, node));
+    const yes = el('button', { class: 'btn primary oi-yes', type: 'button' }, r.approval ? 'Approve' : 'Yes');
+    const no = el('button', { class: `btn oi-no ${r.approval ? 'danger' : ''}`, type: 'button' }, r.approval ? 'Deny' : 'No');
+    yes.addEventListener('click', async () => { if (await respond(r, { action: 'confirm', answer: true }, node) && r.approval) toast('Approved, once', 'ok'); });
     no.addEventListener('click', () => respond(r, { action: 'confirm', answer: false }, node));
     node.append(el('div', { class: 'oi-actions' }, no, yes));
   }
@@ -236,7 +236,7 @@ export function openDialog() {
   close.addEventListener('click', shut);
   scrim.addEventListener('mousedown', (e) => { if (e.target === scrim) shut(); });
   dlg = { shut };
-  setTimeout(() => box.querySelector('input.oi-secret, .oi-run, .oi-yes')?.focus(), 30);
+  setTimeout(() => box.querySelector('input.oi-secret, .oi-run')?.focus(), 30);
 }
 
 /** Small top-bar pill (key icon + count); null when nothing is waiting. */

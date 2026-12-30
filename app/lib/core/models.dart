@@ -236,6 +236,7 @@ class Queued {
 class OwnerRequest {
   OwnerRequest.from(Json j)
     : expires = (j['expires'] as num?)?.toDouble() ?? 0,
+      approval = j['approval'] == true,
       watchFor = asText(j['watch_for']),
       id = asText(j['id']),
       profile = asText(j['profile']),
@@ -245,6 +246,9 @@ class OwnerRequest {
       purpose = asText(j['purpose']),
       command = asText(j['command']);
   final String id, profile, agentLabel, kind, label, purpose, command, watchFor;
+
+  /// A yes or no about one exact action, which is in [purpose].
+  final bool approval;
 
   /// Seconds since 1970, on the server's clock.
   final double expires;

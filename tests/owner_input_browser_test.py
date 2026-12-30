@@ -142,6 +142,22 @@ TEST2 = r"""
   cards().find(c => c.dataset.id === 'cf_eeeeeeeeeeeeeeeeeeeeeeee').querySelector('.oi-no').click();
   await tick(120);
   ok(posts.at(-1)?.body.action === 'confirm' && posts.at(-1).body.answer === false, 'No posts answer=false');
+  // an approval: the exact action in full, Approve and Deny, one tap, and in another agent's chat it is on the banner
+  const longText = 'POST /messages\n' + 'To 555-0100: ready\n'.repeat(60) + 'LAST LINE';
+  const appr = (profile, label_profile, id) => ({ id, profile, label_profile, kind: 'confirm', approval: true, label: 'Send a message to one person', purpose: longText, command: '', watch_for: '', created: now, expires: now + 200, status: 'pending' });
+  const kept = S.pending;
+  oi.apply({ pending: [...kept, appr('juliet', 'Juliet', 'ap_gggggggggggggggggggggggg'), appr('bravo', 'Bravo', 'ap_hhhhhhhhhhhhhhhhhhhhhhhh')], recent: [], terminal_url: S.terminalUrl, now });
+  await tick(60);
+  ok(/Bravo needs you: Send a message to one person/.test(document.querySelector('.oi-banner')?.textContent || ''), 'an approval of another agent is announced on any page');
+  const ap = cards().find(c => c.dataset.id === 'ap_gggggggggggggggggggggggg');
+  const box = ap.querySelector('.oi-action');
+  ok(box.textContent === longText && getComputedStyle(box).overflowY === 'auto' && box.clientHeight < innerHeight * .4, 'the whole action is there and scrolls');
+  ok(ap.querySelector('.oi-yes').textContent === 'Approve' && ap.querySelector('.oi-no').textContent === 'Deny', 'Approve and Deny');
+  ap.querySelector('.oi-yes').click();
+  await tick(120);
+  ok(posts.at(-1).body.id === ap.dataset.id && posts.at(-1).body.action === 'confirm' && posts.at(-1).body.answer === true, 'one tap approves exactly this one');
+  ok(ap.querySelector('.oi-yes').disabled, 'and cannot be tapped twice');
+  oi.apply({ pending: kept, recent: [], terminal_url: S.terminalUrl, now });
   await tick(2300);
   const ex = cards().find(c => c.dataset.id === 'ex_ffffffffffffffffffffffff');
   ok(ex.classList.contains('oi-expired') && ex.querySelector('input.oi-secret').disabled && ex.querySelector('.oi-left').textContent === 'expired', 'countdown reaches expired and disables the card');

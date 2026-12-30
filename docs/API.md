@@ -53,7 +53,7 @@ Authorization: Bearer hamt_...
 
 ```json
 {
-  "app": "hermes-agent-manager", "version": "0.3.0", "api": 1,
+  "app": "hermes-agent-manager", "version": "0.3.1", "api": 1,
   "name": "Hermes",
   "agents": [
     {"id": "default", "label": "Hermes", "picture": "",
@@ -248,6 +248,18 @@ POST /api/owner-input/respond
 ```
 
 Never store or log the secret.
+
+**Approvals** are in the same list: kind `confirm` with `"approval": true`. `label` is the action in one line, `purpose` the exact action,
+which must be shown in full, with *Approve* (`"answer": true`) and *Deny*. One answer is for that one action, once. `403`, `404`, `410` and `502`
+mean that it was not approved. They come from two sides:
+
+- Hermes itself asks in a conversation that is on no screen: the line between two agents, a side chat, a chat on another page. (An open chat
+  shows its own card, see `respond` in section 5.) Hermes refuses after some minutes without an answer.
+- A plugin of an agent asks before an action: one line `{"v": 1, "op": "confirm", "style": "approval", "profile", "token", "label", "purpose", "timeout"}`
+  to the socket that `ask-owner` uses, then it waits on that connection. The answer goes to that connection only.
+
+There is no route or tool with which an agent can answer. Each one also arrives as `news` of kind `waiting` and as a Web Push.
+Scheduled runs are never asked about: Hermes refuses there at once.
 
 ## 9. Several servers
 

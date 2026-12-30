@@ -717,10 +717,15 @@ def _clean_pending(items) -> list:
     return out
 
 
+def _whole(text: str, limit: int = 12_000) -> str:
+    """What is approved must be seen: a text that has to be cut says so."""
+    return text if len(text) <= limit else f"{text[:limit]}\n\n[NOT SHOWN: {len(text) - limit} more characters]"
+
+
 def _clean_prompt(kind: str, payload: dict) -> dict:
     return {"kind": "approval" if kind.startswith("approval") else "clarify",
             "prompt_id": payload.get("prompt_id"), "execution_generation": payload.get("execution_generation"),
-            "command": str(payload.get("command") or "")[:4000],
+            "command": _whole(str(payload.get("command") or "")), "deadline_at": payload.get("deadline_at"),
             "description": str(payload.get("description") or payload.get("question") or "")[:2000],
             "choices": payload.get("choices") if isinstance(payload.get("choices"), list) else None}
 
