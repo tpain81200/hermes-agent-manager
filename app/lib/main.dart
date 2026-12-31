@@ -8,6 +8,7 @@ import 'core/models.dart';
 import 'core/native.dart';
 import 'core/storage.dart';
 import 'live/audio_io.dart';
+import 'ui/bottom.dart';
 import 'ui/chats_view.dart';
 import 'ui/dialogs.dart';
 import 'ui/kit.dart';
@@ -17,6 +18,7 @@ import 'ui/player.dart';
 import 'ui/scope.dart';
 import 'ui/shell.dart';
 import 'ui/sign_in_page.dart';
+import 'ui/updates_view.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -135,6 +137,7 @@ class _ManagerAppState extends State<ManagerApp> {
   /// "The agent is done", after a call.
   Future<void> _onNotice(Json n) async {
     final app = widget.app, profile = asText(n['profile']), sid = asText(n['session_id']);
+    if (_looking && sid.isNotEmpty && app.isOpen(profile, sid)) return; // it is on the screen
     final main = app.agent(profile)?.chatId == sid;
     await _show(n, 'chats/${enc(profile)}${main || sid.isEmpty ? '' : '/${enc(sid)}'}');
   }
@@ -155,10 +158,12 @@ class _ManagerAppState extends State<ManagerApp> {
     if (!_looking &&
         await Native.notify(asText(n['title']), asText(n['text']), page, tag: asText(n['tag']), picture: picture))
       return;
-    final text = [asText(n['title']), asText(n['text'])].where((s) => s.isNotEmpty).join('\n');
-    toast(text, 'ok', () {
-      _open(page);
-    });
+    showNews((
+      title: asText(n['title']),
+      text: asText(n['text']),
+      profile: asText(n['profile']),
+      onTap: () => _open(page),
+    ));
   }
 
   void _open(String page) {
@@ -177,6 +182,7 @@ class _ManagerAppState extends State<ManagerApp> {
     if (out) {
       _player.stop();
       clearToasts();
+      clearUpdate();
     }
     if (_was != app.phase && out) app.incoming = null;
     _offerAgents();

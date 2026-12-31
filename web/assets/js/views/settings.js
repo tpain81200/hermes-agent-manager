@@ -1,16 +1,18 @@
 // Settings. "This browser" is kept in the browser; everything else is saved on the server (server/routes_settings.py).
 import { el, icon, clear, api, storage, ago, debounce, toast, avatarFor, pictureOf } from '../util.js';
 import { confirmDialog } from '../ui.js';
-import { state, setTheme, renderTop, refreshBoot } from '../app.js';
+import { state, on, setTheme, renderTop, refreshBoot } from '../app.js';
 import { autoplayEnabled, setAutoplayEnabled } from '../voice.js';
 import { livePrefs } from '../live_call.js';
 import { noticeState, setNoticesWanted } from '../notices.js';
 import { serversPart } from './servers.js';
 import { movePart } from './move.js';
+import { updatesPart } from '../updates.js';
 
 export const hasList = false;
 export const hasDetail = () => true;
-export function leave() { }
+let stop = null;
+export function leave() { stop?.(); stop = null; }
 export function renderList() { }
 
 const section = (text, sub) => el('div', { class: 'section-title' }, text, sub ? el('span', { class: 'faint', style: { textTransform: 'none', letterSpacing: 0, fontWeight: 500 }, text: `· ${sub}` }) : null);
@@ -50,7 +52,11 @@ export async function renderMain(main) {
     catch (e) { toast(e.message, 'err'); if (redraw) draw(); return false; }
   };
   draw();
-  clear(scroll).append(serverPart, movePart(row, button, section), serversPart(row, button, message, section), accountPart(), browserPart(), connectionPart());
+  const updates = updatesPart(s, save, row, button, section, seg);
+  leave();
+  const offs = ['update', 'boot'].map(ev => on(ev, updates.paint));
+  stop = () => offs.forEach(f => f());
+  clear(scroll).append(serverPart, updates, movePart(row, button, section), serversPart(row, button, message, section), accountPart(), browserPart(), connectionPart());
 }
 
 const textField = (label, value, placeholder, onSave) => {

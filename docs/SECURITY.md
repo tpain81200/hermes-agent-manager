@@ -17,10 +17,13 @@ private network or behind HTTPS, and pick a long password.
   names of its own agents, but not in those of others.
 - Agent pictures: PNG, JPEG or WebP, recognised by content, 3 MB and 2048 x 2048 at most, drawn again before upload (no photo details).
 - The Fish Audio key is in `data/secrets/fish_api_key` (mode 600). No route returns it.
+- Updates: only for the signed-in owner, with the same origin checks as every change, and never for a request from another server. They come only
+  from the git remote `origin` your copy was installed from; no address or version can be named in the request. Only a clean move forward is
+  made, without running git hooks. So you trust whoever can write to that repository, as you did when you installed it.
 - Known secret formats are masked in what is shown and spoken. That is a safety net, not a guarantee.
 - Live calls cannot approve anything. Approvals and private requests need a tap, and speech that is nothing but approval words is marked as spoken.
 - `ask-owner`: the secret goes to the waiting command, not to the chat, a log or the model. On Linux a file is handed over in memory
   (tmpfs); macOS has no such place, so there it is in your private temporary folder until it is read or expires.
 - All agents run as the same user. The checks between them stop mistakes, not a hostile program running as you.
 
-What leaves the computer: text spoken in calls and voice notes goes to Fish Audio when that voice is used; whatever Hermes itself sends to its models and chat apps.
+What leaves the computer: a look for updates at GitHub, without anything about you (docs/INSTALL.md, can be turned off); text spoken in calls and voice notes goes to Fish Audio when that voice is used; whatever Hermes itself sends to its models and chat apps.

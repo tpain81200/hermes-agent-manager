@@ -14,9 +14,11 @@ import 'dart:ui' as ui;
 import 'package:flutter/rendering.dart';
 import 'package:hermes_agent_manager/core/api.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
+import 'package:hermes_agent_manager/core/models.dart';
 import 'package:hermes_agent_manager/core/storage.dart';
 import 'package:hermes_agent_manager/live/audio_io.dart';
 import 'package:hermes_agent_manager/main.dart';
+import 'package:hermes_agent_manager/ui/bottom.dart';
 import 'package:hermes_agent_manager/ui/live_call_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -43,7 +45,8 @@ const _pages = [
   'agentline',
   'agentline/atlas~nova',
   'settings',
-  'call', //
+  'call',
+  'popup', //
 ];
 
 class _Memory implements TokenStore {
@@ -185,6 +188,33 @@ Future<void> main() async {
         await _shot('$out/app-$tag-call.png');
         nav.pop();
         await Future<void>.delayed(const Duration(milliseconds: 600));
+        continue;
+      }
+      if (p == 'popup') {
+        for (final at in ['chats/atlas', 'home']) {
+          app.router.go(at);
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          showNews((
+            title: 'Nova',
+            text: 'The weekly plan is ready. Monday starts with greetings, then ten minutes of food words, and more.',
+            profile: 'nova',
+            onTap: () {},
+          ));
+          await Future<void>.delayed(const Duration(milliseconds: 500));
+          await _shot('$out/app-$tag-popup-${at.split('/').first}.png');
+          clearNews();
+        }
+        app.router.go('chats/atlas');
+        await Future<void>.delayed(const Duration(milliseconds: 800));
+        app.ownerRequests = [
+          OwnerRequest.from({'id': 'x', 'profile': 'nova', 'label_profile': 'Nova', 'label': 'Send a message'}),
+        ];
+        app.setPref((_) {}); // draws it
+        showNews((title: 'Nova', text: 'And a message', profile: 'nova', onTap: () {}));
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        await _shot('$out/app-$tag-popup-request.png');
+        app.ownerRequests = [];
+        clearNews();
         continue;
       }
       app.router.go(p);

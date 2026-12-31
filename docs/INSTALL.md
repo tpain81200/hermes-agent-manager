@@ -1,9 +1,36 @@
 # Install and run
 
 `./install.sh` needs no root. It makes `.venv`, puts `ask-owner` in `~/.local/bin` (unless you already have one), and starts a
-service for your user: systemd on Linux, launchd on macOS. Run it again after an update (`git pull && ./install.sh`).
+service for your user: systemd on Linux, launchd on macOS. It is safe to run again.
 
 `./ham help` lists the commands: `start`, `stop`, `restart`, `status`, `logs`, `password`, `setup-link`, `tailscale`, `run`, `test`, `uninstall`.
+
+## Updates
+
+The app says when a newer version is out, and whether the server, the app on this device, or both are behind. What is new:
+[CHANGELOG.md](../CHANGELOG.md).
+
+**The server**: press *Update server* on Home or in Settings, Updates. It downloads from the place your copy was installed from (its git
+remote `origin`), installs new Python packages when the version needs them, and tries the new version. When that does not start or answer,
+the server goes back to the version it had. The app is away for a moment. Agents go on working; Live calls and Claude Code sessions that
+run in the app end. The Hermes gateway is never restarted: when a version needs that, the app tells you.
+
+The server restarts by handing over its own process, so it needs no root and works the same as a systemd service (user or system), under
+launchd and with `./ham run`. It refuses, and says why, when
+
+- the folder is not a git checkout, is not on a branch, or has no `origin`,
+- files of the app were changed, or the copy has commits of its own,
+- the service may not write to the folder, or it was started in another way than `python -m server.app` or a program that calls
+  `server.app.main()`.
+
+**By hand**, also for the step from a version before 0.4.0: `git pull && ./install.sh` in the folder of the app.
+
+**The app**: Android, Linux and macOS get a download link. An iPhone app comes from whoever builds it for you.
+
+**What is asked, and where**: at most every six hours, and only while an app or browser is connected, the server reads `release.json` and the
+list of releases of its repository at GitHub. No sign-in, no version, name or number of your installation is sent; GitHub sees the internet
+address, as with any request. A copy from elsewhere, or from a private repository, is asked with `git fetch`, with the sign-in git has there.
+Settings, *Look for updates*, turns it off; `HAM_UPDATE_CHECK=0` does too.
 
 ## First password
 
@@ -39,6 +66,7 @@ Everything has a default, and most things are in Settings. What must be known be
 | `HAM_CLAUDE_BIN`, `HAM_HERMES_BIN` | found on the PATH | |
 | `HAM_DATA_DIR`, `HAM_BACKUP_DIR` | `data`, `backups` | |
 | `HAM_IMPORT_STORAGE` | | prefix of the browser preferences an earlier app kept on the same address, taken over once |
+| `HAM_UPDATE_CHECK` | `1` | `0`: never look for updates |
 | `HAM_ALLOW_WRITES` | `1` | `0`: no changes to skills, memory, jobs or settings |
 | `HAM_TERMINAL_URL` | | your web terminal, offered when an agent asks you to run a command |
 | `HAM_GATEWAY_UNIT`, `HAM_GATEWAY_LABEL` | `hermes-gateway`, `ai.hermes.gateway` | service name of Hermes, for the status only |

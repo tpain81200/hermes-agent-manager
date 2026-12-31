@@ -1,7 +1,7 @@
 // "The agent is done" after a call: a toast while the page is on the screen, else a notification. With Web Push it also
 // arrives when the browser is asleep or closed (server/push.py). Only this browser's own choice is kept here.
-import { api, storage, toast, pictureOf } from './util.js';
-import { on, go } from './app.js';
+import { api, storage, popup, pictureOf } from './util.js';
+import { on, go, state } from './app.js';
 
 const supported = () => !!(window.isSecureContext && 'serviceWorker' in navigator && 'Notification' in window);
 export const noticesWanted = () => storage.get('live.notify', true) !== false;
@@ -48,7 +48,12 @@ async function show(n) {
   if (n.at <= storage.get('live.lastNotice', 0)) return; // seen before the connection dropped
   storage.set('live.lastNotice', n.at);
   if (!noticesWanted()) return;
-  if (document.visibilityState === 'visible') { toast(n.text ? `${n.title}: ${n.text}` : n.title, n.kind === 'done' ? 'ok' : 'err', () => go(hashOf(n))); return; }
+  if (document.visibilityState === 'visible') {
+    const { view, parts } = state.route, main = state.boot?.agents?.find(a => a.id === n.profile)?.chat?.id;
+    if (view === 'chats' && parts[0] === n.profile && (parts[1] || main) === n.session_id) return; // it is on the screen
+    popup({ title: n.title, text: n.text, profile: n.profile, onTap: () => go(hashOf(n)) });
+    return;
+  }
   if (noticeState() !== 'on') return;
   const reg = await navigator.serviceWorker.ready; // the same tag as the push, so it is never shown twice
   await reg.showNotification(n.title, { body: n.text, tag: n.id, icon: pictureOf(n.profile) || '/assets/icon-192.png', data: { hash: hashOf(n) } });

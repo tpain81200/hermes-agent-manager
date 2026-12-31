@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/native.dart';
 import '../live/audio_io.dart' hide Clip;
 import '../live/live_core.dart';
+import 'bottom.dart';
 import 'dialogs.dart';
 import 'kit.dart';
 import 'parts.dart';
@@ -738,18 +739,20 @@ class ComposerWrap extends StatelessWidget {
   final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: context.phone ? const EdgeInsets.fromLTRB(10, 6, 10, 10) : const EdgeInsets.fromLTRB(18, 8, 18, 14),
-    child: Center(
-      heightFactor: 1,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: 820, maxHeight: MediaQuery.sizeOf(context).height * .6),
-        child: SingleChildScrollView(
-          reverse: true,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: children,
+  Widget build(BuildContext context) => KeepClear(
+    child: Padding(
+      padding: context.phone ? const EdgeInsets.fromLTRB(10, 6, 10, 10) : const EdgeInsets.fromLTRB(18, 8, 18, 14),
+      child: Center(
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 820, maxHeight: MediaQuery.sizeOf(context).height * .6),
+          child: SingleChildScrollView(
+            reverse: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: children,
+            ),
           ),
         ),
       ),

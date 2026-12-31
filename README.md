@@ -12,6 +12,7 @@ installation. It runs next to Hermes on Linux or macOS, for one owner, with a pa
   approvals, jobs and voices. A server that is switched off does not disturb the rest.
 - **Notifications** (app): new messages, questions and finished jobs, from all servers, without a push account.
 - **Pictures**: give each agent its own.
+- **Updates**: the app says when a newer version is out and what is behind, and the server updates itself with one tap ([what is new](CHANGELOG.md)).
 - **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
 - **The rest**: scheduled jobs, skills, memory, logs, toolsets and plugins, agent-to-agent conversations, Claude Code sessions.
 
@@ -73,7 +74,7 @@ cd hermes-agent-manager
 ./install.sh                  # add --tailscale to reach it from your phone
 ```
 
-It prints a link. Open it, choose your password, and you land in **Settings**. More: [docs/INSTALL.md](docs/INSTALL.md).
+It prints a link. Open it, choose your password, and you land in **Settings**. More: [docs/INSTALL.md](docs/INSTALL.md). Updates: a button in the app.
 
 ## Set it up in the app
 

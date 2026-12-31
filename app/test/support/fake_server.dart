@@ -50,6 +50,14 @@ class FakeServer {
   int _receipt = 0;
   bool tokenValid = true;
 
+  /// What it runs, and what it knows about newer versions (null: a server from before 0.4.0).
+  String version = '9.0.0';
+  J? update;
+
+  /// Answers to "Update server": the first at once, the others when asked again. Null: the server is away.
+  List<J?> updating = [];
+  String refuse = '';
+
   final prompts = <String, List<J>>{};
   final rows = <String, List<J>>{
     'chat-atlas': [
@@ -319,6 +327,7 @@ class FakeServer {
           helperArchived = false;
           return json({'ok': true});
         case '/api/settings':
+          if (body['update_check'] is bool) updateCheck = body['update_check'] as bool;
           if (body['archive_helpers'] is bool) archiveHelpers = body['archive_helpers'] as bool;
           final v = body['voice'];
           if (v is Map && v['fish_voice'] is String) fishVoice = v['fish_voice'] as String;
@@ -329,6 +338,9 @@ class FakeServer {
             }
           }
           return json(_settings());
+        case '/api/updates/server':
+          if (refuse.isNotEmpty) return json({'error': refuse}, 409);
+          return json((update = updating.removeAt(0))!);
         case '/api/settings/voice-everywhere':
           everywhere = true;
           return json(_settings());
@@ -339,7 +351,8 @@ class FakeServer {
       case '/api/bootstrap':
         return json({
           'app': 'hermes-agent-manager',
-          'version': '0.1.0',
+          'version': version,
+          'update': ?update,
           'api': 1,
           'name': 'Demo',
           'agents': [
@@ -465,6 +478,13 @@ class FakeServer {
             },
           ],
         });
+      case '/api/updates':
+        if (updating.isNotEmpty) {
+          final next = updating.removeAt(0);
+          if (next == null) return json({'error': 'away'}, 502);
+          update = next;
+        }
+        return json({...?update, 'blocked': ''});
       case '/api/devices':
         return json({
           'devices': [
@@ -504,8 +524,11 @@ class FakeServer {
   bool everywhere = false;
   final ownVoice = <String, String>{};
 
+  bool updateCheck = true;
+
   J _settings() => {
     'name': 'Demo',
+    'update_check': updateCheck,
     'archive_helpers': archiveHelpers,
     'agents': {
       for (final a in _agents.entries)

@@ -95,7 +95,7 @@ def view(store) -> dict:
     installed = installed_piper_voices()
     main = stt_model(next(iter(config.PROFILES)))
     return {
-        "name": s["name"], "archive_helpers": s["archive_helpers"], "timezone": s["timezone"], "active_timezone": config.TIMEZONE, "platform": s["platform"],
+        "name": s["name"], "archive_helpers": s["archive_helpers"], "update_check": s["update_check"], "timezone": s["timezone"], "active_timezone": config.TIMEZONE, "platform": s["platform"],
         "public_hosts": s["public_hosts"], "active_hosts": sorted(config.public_hosts()), "order": list(agents), "agents": agents,
         "voice": {**s["voice"], "fish_key": {"set": key is not None, "source": source},
                   "piper": {"installed": live.find_piper_python() is not None, "voices": installed}},

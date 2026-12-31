@@ -14,6 +14,7 @@ import { installDropzone } from './dropzone.js';
 import * as ownerInput from './owner_input.js';
 import { talkTo } from './talk.js';
 import { initNotices } from './notices.js';
+import { initUpdates, updatePill } from './updates.js';
 
 export const state = {
   boot: null,
@@ -191,6 +192,8 @@ export function renderTop() {
   const pills = el('div', { class: 'status-pills' });
   const oiPill = ownerInput.topPill(); // agent requests waiting for the owner (ask-owner)
   if (oiPill) pills.append(oiPill);
+  const up = updatePill();
+  if (up) pills.append(up);
   for (const a of state.boot?.agents || []) {
     const sig = gw?.chat?.[a.id];
     const online = (a.server || gwUp) && hermesUp(a.id) && (!sig || sig.state === 'connected');
@@ -304,6 +307,7 @@ async function boot() {
   await refreshPrefs();
   appEl.removeAttribute('aria-busy');
   initNotices();
+  initUpdates();
   live.connect();
   ownerInput.init(on);
   ownerInput.onChange(renderTop);

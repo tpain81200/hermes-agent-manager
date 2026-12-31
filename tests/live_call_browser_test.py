@@ -495,9 +495,14 @@ async def main():
         await b.click(".lc-end")
         t.ok(await b.until("!document.querySelector('.live-call') && window.__hamLive.state() === null && window.__micTrack.readyState === 'ended'", 2), tag + "end closes the call and releases the microphone")
         t.ok(await b.until(lambda: len(bridge.sent()) > n, 5) and bridge.sent()[-1][1]["text"] == "And water the plants.", tag + "words said just before hanging up are still sent")
+        here = await b.js("location.hash")
+        await b.js("location.hash = '#/home'")  # in the chat itself no card is needed
+        await asyncio.sleep(0.3)
         await event("message.start")
         await event("message.complete", {"text": "The plants are **watered**.", "status": "complete"})
-        t.ok(await b.until("[...document.querySelectorAll('.toast')].some(x => /is done: The plants are watered/.test(x.textContent))", 8), tag + "and the page tells when the agent has finished")
+        t.ok(await b.until("[...document.querySelectorAll('.toast')].some(x => /is done ?The plants are watered/.test(x.textContent))", 8), tag + "and the page tells when the agent has finished")
+        await b.js(f"location.hash = '{here}'")
+        await asyncio.sleep(0.5)
         t.ok(not any(m == "approval.respond" and p["choice"] != "deny" for _, m, p in bridge.calls), tag + "nothing was ever approved")
 
         # --- the other agents, and leaving the chat ends the call

@@ -10,6 +10,7 @@ import 'kit.dart';
 import 'live_call_page.dart';
 import 'parts.dart';
 import 'scope.dart';
+import 'updates_view.dart';
 
 /// "Talk": starts a call with an agent from anywhere, in one tap.
 class TalkButton extends StatelessWidget {
@@ -262,6 +263,7 @@ class HomeView extends StatelessWidget {
           : 'Good evening',
       lead: '${app.boot!.name} is ${app.hermesConnected ? 'ready' : 'offline: the Hermes gateway is not running'}.',
       children: [
+        const UpdateCard(),
         const TalkPanel(),
         if (recent.isNotEmpty) const SectionTitle('Recent conversations'),
         for (final s in recent)

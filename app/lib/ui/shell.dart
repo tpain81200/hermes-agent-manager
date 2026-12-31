@@ -11,6 +11,7 @@ import '../core/app_state.dart';
 import '../core/fmt.dart';
 import '../core/models.dart';
 import 'agentline_view.dart';
+import 'bottom.dart';
 import 'caps_view.dart';
 import 'cards.dart';
 import 'chats_view.dart';
@@ -24,6 +25,7 @@ import 'manage_view.dart';
 import 'player.dart';
 import 'scope.dart';
 import 'settings_view.dart';
+import 'updates_view.dart';
 
 class _Nav {
   const _Nav(this.id, this.label, this.icon, this.key, {this.short, this.feature});
@@ -158,7 +160,7 @@ class _ShellState extends State<Shell> {
                       )
                     : main,
               ),
-              _BottomBar(this),
+              KeepClear(child: _BottomBar(this)),
             ],
           );
         } else {
@@ -206,7 +208,7 @@ class _ShellState extends State<Shell> {
                   Positioned(
                     right: phone ? 12 : 18,
                     bottom: phone ? 150 + MediaQuery.paddingOf(context).bottom : 96,
-                    child: const NowPlaying(),
+                    child: const KeepClear(child: NowPlaying()),
                   ),
                 ],
               ),
@@ -318,6 +320,19 @@ class _TopBar extends StatelessWidget {
               Ico('keyboard', size: 14, color: p.accentFg),
               const SizedBox(width: 7),
               Text('$n'),
+            ],
+          ),
+        ),
+      if (updateWaits(app))
+        _Pill(
+          accent: true,
+          tip: 'A newer version is out',
+          onTap: () => context.go('home'),
+          child: Row(
+            children: [
+              Ico('refresh', size: 14, color: p.accentFg),
+              const SizedBox(width: 7),
+              const Text('Update'),
             ],
           ),
         ),
@@ -571,46 +586,50 @@ class _OwnerBanner extends StatelessWidget {
     final here = r.view == 'chats' ? r.part(0) : null;
     final all = app.ownerRequests.where((x) => x.profile != here).toList();
     if (all.isEmpty) return const SizedBox.shrink();
-    return SafeArea(
+    // On a phone at the bottom: at the top it would lie over the way back.
+    final banner = SafeArea(
       child: Align(
-        alignment: Alignment.topCenter,
+        alignment: phone ? Alignment.bottomCenter : Alignment.topCenter,
         child: Padding(
-          padding: EdgeInsets.fromLTRB(10, phone ? 54 : 48, 10, 0),
-          child: Tap(
-            onTap: () => showOwnerRequests(context),
-            radius: 99,
-            builder: (context, _) => Container(
-              constraints: const BoxConstraints(maxWidth: 640),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-              decoration: BoxDecoration(
-                color: p.panel2,
-                borderRadius: BorderRadius.circular(phone ? 14 : 99),
-                border: Border.all(color: p.accentLine),
-                boxShadow: [BoxShadow(color: p.shadow, blurRadius: 30, offset: const Offset(0, 10))],
-              ),
-              child: DefaultTextStyle.merge(
-                style: const TextStyle(fontSize: 13),
-                child: Row(
-                  mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min,
-                  children: [
-                    Ico('keyboard', color: p.accentFg),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      fit: phone ? FlexFit.tight : FlexFit.loose,
-                      child: Text(
-                        all.length == 1
-                            ? '${all.first.agentLabel} needs you: ${all.first.label}'
-                            : '${all.length} agent requests need you',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+          padding: phone ? const EdgeInsets.fromLTRB(10, 0, 10, 8) : const EdgeInsets.fromLTRB(10, 48, 10, 0),
+          child: KeepClear(
+            level: phone ? 1 : 99,
+            child: Tap(
+              onTap: () => showOwnerRequests(context),
+              radius: 99,
+              builder: (context, _) => Container(
+                constraints: const BoxConstraints(maxWidth: 640),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                decoration: BoxDecoration(
+                  color: p.panel2,
+                  borderRadius: BorderRadius.circular(phone ? 14 : 99),
+                  border: Border.all(color: p.accentLine),
+                  boxShadow: [BoxShadow(color: p.shadow, blurRadius: 30, offset: const Offset(0, 10))],
+                ),
+                child: DefaultTextStyle.merge(
+                  style: const TextStyle(fontSize: 13),
+                  child: Row(
+                    mainAxisSize: phone ? MainAxisSize.max : MainAxisSize.min,
+                    children: [
+                      Ico('keyboard', color: p.accentFg),
+                      const SizedBox(width: 10),
+                      Flexible(
+                        fit: phone ? FlexFit.tight : FlexFit.loose,
+                        child: Text(
+                          all.length == 1
+                              ? '${all.first.agentLabel} needs you: ${all.first.label}'
+                              : '${all.length} agent requests need you',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Text(
-                      'Open',
-                      style: TextStyle(fontWeight: FontWeight.w700, color: p.accentFg),
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      Text(
+                        'Open',
+                        style: TextStyle(fontWeight: FontWeight.w700, color: p.accentFg),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -618,5 +637,6 @@ class _OwnerBanner extends StatelessWidget {
         ),
       ),
     );
+    return phone ? Positioned.fill(child: AboveControls(child: banner)) : banner;
   }
 }

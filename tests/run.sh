@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 PY="$PWD/.venv/bin/python"; [ -x "$PY" ] || PY=python3
 T="$(mktemp -d "${TMPDIR:-/tmp}/ham-tests.XXXXXX")"; trap 'rm -rf "$T"' EXIT
 for v in $(env | sed -nE 's/^((HERMES|HAM|ASK_OWNER)_[A-Z_]*)=.*/\1/p'); do unset "$v"; done
-export HAM_DATA_DIR="$T/data" HAM_HERMES_HOME="$T/hermes" HAM_BACKUP_DIR="$T/backups" HAM_TAILSCALE=0 PYTHONDONTWRITEBYTECODE=1 TZ=UTC
+export HAM_DATA_DIR="$T/data" HAM_HERMES_HOME="$T/hermes" HAM_BACKUP_DIR="$T/backups" HAM_TAILSCALE=0 HAM_UPDATE_CHECK=0 PYTHONDONTWRITEBYTECODE=1 TZ=UTC
 mkdir -p "$T/hermes"
 files=(tests/test_*.py); [ "${1:-}" = "--browser" ] && files+=(tests/*browser_test.py)
 bad=0

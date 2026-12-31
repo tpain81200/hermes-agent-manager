@@ -209,12 +209,62 @@ export function copyButton(getText, cls = 'icon-btn sm', label = 'Copy') {
   });
   return b;
 }
-export function toast(msg, kind = '', onTap = null) {
-  const root = document.getElementById('toasts');
-  const t = el(onTap ? 'button' : 'div', { class: `toast ${kind}`, type: onTap ? 'button' : null }, icon(kind === 'err' ? 'alert' : kind === 'ok' ? 'check' : 'info'), el('div', { text: msg }));
-  if (onTap) t.addEventListener('click', () => { t.remove(); onTap(); });
-  root.append(t);
-  setTimeout(() => { t.style.transition = 'opacity .3s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 320); }, onTap ? 12000 : kind === 'err' ? 6000 : 3200);
+export function toast(msg, kind = '') {
+  const t = el('div', { class: `toast ${kind}` }, icon(kind === 'err' ? 'alert' : kind === 'ok' ? 'check' : 'info'), el('div', { text: msg }));
+  document.getElementById('toasts').append(t);
+  keepClear();
+  setTimeout(() => fadeOut(t), kind === 'err' ? 6000 : 3200);
+}
+const fadeOut = (t) => { t.style.transition = 'opacity .3s, transform .2s'; t.style.opacity = '0'; setTimeout(() => t.remove(), 320); };
+
+/** A new message from an agent: one small card at the bottom, the newest wins. Swipe it down or sideways to put it away. */
+export function popup({ title, text, profile, onTap }) {
+  document.querySelectorAll('.toast.popup').forEach(x => x.remove());
+  const x = el('button', { class: 'icon-btn sm', type: 'button', title: 'Close', 'aria-label': 'Close' }, icon('x'));
+  const open = el('button', { class: 'pop-open', type: 'button' }, avatarFor(profile, title, 'sm'), el('span', null, el('b', { text: title }), text ? el('span', { class: 'pop-text', text }) : null));
+  const t = el('div', { class: 'toast popup' }, open, x);
+  const timer = setTimeout(() => fadeOut(t), 5000);
+  const close = () => { clearTimeout(timer); t.remove(); };
+  let from = null, moved = false;
+  t.addEventListener('pointerdown', (e) => { from = [e.clientX, e.clientY]; moved = false; });
+  t.addEventListener('pointermove', (e) => {
+    if (!from) return;
+    const dx = e.clientX - from[0], dy = Math.max(0, e.clientY - from[1]);
+    if (!moved && Math.hypot(dx, dy) < 8) return;
+    if (!moved) { moved = true; t.setPointerCapture(e.pointerId); }
+    t.style.transform = Math.abs(dx) > dy ? `translateX(${dx}px)` : `translateY(${dy}px)`;
+    t.style.opacity = String(Math.max(.3, 1 - Math.max(Math.abs(dx), dy) / 260));
+  });
+  const end = (e) => {
+    if (!from) return;
+    const dx = Math.abs(e.clientX - from[0]), dy = e.clientY - from[1];
+    from = null;
+    if (moved && e.type === 'pointerup' && (dx > 60 || dy > 36)) { close(); return; }
+    t.style.transform = ''; t.style.opacity = '';
+  };
+  t.addEventListener('pointerup', end);
+  t.addEventListener('pointercancel', end);
+  open.addEventListener('click', () => { if (moved) { moved = false; return; } close(); onTap(); });
+  x.addEventListener('click', close);
+  document.getElementById('toasts').append(t);
+  keepClear();
+}
+
+/** What lies over the page at the bottom stays above the navigation, the message box and the buttons of a call. */
+const CONTROLS = ['#bottomnav, .composer-wrap, .oi-mount:not(:empty), .lc-foot, .now-playing, .voice-hint', '.oi-banner'];
+let clearing = null;
+export function keepClear() {
+  const root = document.documentElement, h = root.clientHeight, shown = document.querySelector('.toast, .oi-banner');
+  let top = h;
+  CONTROLS.forEach((sel, i) => {
+    for (const n of i && innerWidth > 820 ? [] : document.querySelectorAll(sel)) {
+      const r = n.getBoundingClientRect();
+      if (r.height && r.width && r.bottom > h / 3 && !n.closest('.scrim')) top = Math.min(top, r.top);
+    }
+    root.style.setProperty(`--clear-${i}`, `${Math.round(Math.min(h - top, h - 240))}px`);
+  });
+  if (shown && !clearing) clearing = setInterval(keepClear, 150);
+  if (!shown && clearing) { clearInterval(clearing); clearing = null; }
 }
 export function fuzzy(q, text) {
   q = q.toLowerCase(); text = (text || '').toLowerCase();

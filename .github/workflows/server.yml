@@ -1,0 +1,44 @@
+# The server's tests, and updates of a real service: systemd on Linux, launchd on a Mac. Nothing is published.
+name: Server tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['server/**', 'web/**', 'tests/**', 'tools/**', 'plugin/**', 'ham', 'install.sh', 'requirements.txt', 'release.json', 'CHANGELOG.md', '.github/workflows/server.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install --quiet --only-binary :all: -r requirements.txt
+      - name: Updates of a real service (systemd or launchd)
+        env:
+          HAM_TEST_SERVICE: user
+          HAM_TEST_PIP: '1'
+        run: |
+          [ "$RUNNER_OS" != Linux ] || { export XDG_RUNTIME_DIR=/run/user/$(id -u); sudo loginctl enable-linger "$(id -un)"; sleep 2; }
+          .venv/bin/python tests/test_updates.py > log 2>&1 && { tail -3 log; exit 0; }
+          cat log
+          grep -E '^(FAIL|ERROR|[A-Za-z.]*Error)' log | head -8 | cut -c1-300 | sed 's/^/::error::/'
+          exit 1
+      - name: All tests
+        if: always()
+        run: |
+          tests/run.sh > log 2>&1 && { cat log; exit 0; }
+          cat log
+          grep -E '^(FAIL|ERROR|[A-Za-z.]*Error)' log | head -8 | cut -c1-300 | sed 's/^/::error::/'
+          exit 1

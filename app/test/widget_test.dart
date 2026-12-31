@@ -7,11 +7,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/core/native.dart';
+import 'package:hermes_agent_manager/core/updates.dart';
 import 'package:hermes_agent_manager/main.dart';
+import 'package:hermes_agent_manager/ui/bottom.dart';
 import 'package:hermes_agent_manager/ui/dialogs.dart';
 import 'package:hermes_agent_manager/ui/kit.dart';
 import 'package:hermes_agent_manager/ui/parts.dart';
 import 'package:hermes_agent_manager/ui/picture.dart';
+import 'package:hermes_agent_manager/ui/settings_view.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/fake_server.dart';
@@ -131,6 +134,8 @@ void main() {
     await settle(t, () => !mic.on && find.text('End').evaluate().isEmpty, 'hanging up');
     await settle(t, () => server.posts['/api/live/hangup'] != null, 'telling the server');
     await settle(t, () => find.textContaining('keeps working').evaluate().isNotEmpty, 'the promise');
+    app.router.go('home'); // in the chat itself no card is needed
+    await settle(t, () => !app.isOpen('atlas', 'chat-atlas'), 'home');
     server.push({
       'type': 'notice',
       'notice': {
@@ -591,6 +596,176 @@ void main() {
     for (final x in ['The same again', 'Already on the screen', 'Switched off']) {
       expect(find.textContaining(x), findsNothing);
     }
+    await finish(t);
+  });
+
+  Map<String, dynamic> message(num at, String text) => {
+    'type': 'news',
+    'notice': {
+      'id': 'm$at', 'at': at, 'kind': 'reply', 'profile': 'nova', 'session_id': 'chat-nova', 'title': 'Nova', //
+      'text': text, 'page': 'chats/nova', 'tag': 'nova:chat-nova',
+    },
+  };
+
+  for (final size in const [Size(390, 844), Size(1280, 800)]) {
+    final phone = size.width < 600;
+    testWidgets('a new message on ${phone ? 'a phone' : 'a computer'}: one small card that covers no control', (
+      t,
+    ) async {
+      await launch(t, size: size);
+      await settle(t, () => app.online, 'the connection');
+      app.router.go('chats/atlas');
+      await settle(t, () => find.byType(TextField).evaluate().isNotEmpty, 'the chat');
+      final now = DateTime.now().millisecondsSinceEpoch / 1000 + 5;
+      server.push(message(now, 'The first one'));
+      await settle(t, () => find.text('The first one').evaluate().isNotEmpty, 'the card');
+      server.push(message(now + 1, 'The newest one. ${'Words and more words. ' * 20}'));
+      await settle(t, () => find.textContaining('The newest one').evaluate().isNotEmpty, 'the newest');
+      expect(find.text('The first one'), findsNothing);
+      await t.pump(const Duration(milliseconds: 100));
+      final card = t.getRect(find.byType(NewsCard));
+      expect(card.height, lessThan(90));
+      expect(card.top, greaterThan(size.height / 2));
+      final send = find.byWidgetPredicate((w) => w is Tap && w.tip != null && '${w.tip}'.startsWith('Send'));
+      for (final f in [
+        if (phone) find.byWidgetPredicate((w) => w is Tap && w.label == 'Home'),
+        find.byType(TextField).last,
+        if (send.evaluate().isNotEmpty) send.first,
+      ]) {
+        expect(card.overlaps(t.getRect(f)), isFalse, reason: '$f');
+      }
+
+      // away: with its button, down, to the side, by itself
+      await t.tap(
+        find.descendant(
+          of: find.byType(NewsCard),
+          matching: find.byWidgetPredicate((w) => w is Tap && w.label == 'Close'),
+        ),
+      );
+      await t.pump();
+      expect(find.textContaining('The newest one'), findsNothing);
+      for (final (i, by) in const [Offset(0, 120), Offset(-300, 0), Offset(300, 0), null].indexed) {
+        server.push(message(now + 2 + i, 'Number $i'));
+        await settle(t, () => find.text('Number $i').evaluate().isNotEmpty, 'the card');
+        if (by != null) {
+          await t.drag(find.text('Number $i'), by);
+          await t.pump(const Duration(milliseconds: 100));
+          await t.pump(const Duration(milliseconds: 400));
+          await t.pump(const Duration(milliseconds: 400));
+        } else {
+          // a real timer: it was started by a message over a real connection
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5300)));
+          await t.pump();
+        }
+        expect(find.text('Number $i'), findsNothing, reason: '$by');
+        expect(app.router.part(0), 'atlas');
+      }
+
+      // a request that waits stays, and the way back is free
+      server.push({
+        'type': 'owner_input',
+        'now': now,
+        'pending': [
+          {
+            'id': 'ap-1',
+            'profile': 'nova',
+            'label_profile': 'Nova',
+            'kind': 'confirm',
+            'approval': true,
+            'label': 'Send it',
+            'purpose': 'x',
+            'expires': now + 200,
+          },
+        ],
+      });
+      await settle(t, () => find.textContaining('Nova needs you').evaluate().isNotEmpty, 'the request');
+      server.push(message(now + 9, 'And a message'));
+      await settle(t, () => find.text('And a message').evaluate().isNotEmpty, 'the card');
+      await t.pump(const Duration(milliseconds: 100));
+      await t.pump(const Duration(milliseconds: 100));
+      expect(t.getRect(find.byType(NewsCard)).overlaps(t.getRect(find.textContaining('Nova needs you'))), isFalse);
+      if (phone) {
+        await t.tap(find.byWidgetPredicate((w) => w is IconBtn && w.icon == 'back').hitTestable());
+        await settle(t, () => app.router.parts.isEmpty, 'the way back');
+      }
+      await t.tap(find.text('And a message'));
+      await settle(t, () => app.router.part(0) == 'nova', 'the chat of the message');
+      await finish(t);
+    });
+  }
+
+  testWidgets('an update: what is behind, the server while it is away, going back, and a refusal', (t) async {
+    Updates.system = 'android';
+    addTearDown(() => Updates.system = Platform.operatingSystem);
+    await launch(t);
+    Map<String, dynamic> info(bool behind, [Map<String, dynamic>? job]) => {
+      'check': true,
+      'checked_at': 1767250000.0,
+      'server': {'version': '9.0.0', 'latest': '9.1.0', 'behind': behind},
+      'apps': {
+        'android': {'version': '9.1.0', 'url': 'https://github.com/o/r/a.apk'},
+      },
+      'app_latest': '9.1.0', 'changelog': 'https://github.com/o/r/blob/main/CHANGELOG.md', 'job': job, //
+    };
+    expect(find.text('Update the server and this app'), findsNothing);
+    server.update = info(true);
+    await t.runAsync(app.loadBoot);
+    await settle(t, () => find.text('Update the server and this app').evaluate().isNotEmpty, 'the notice');
+    expect(find.text('Download the app'), findsOneWidget);
+    expect(find.text('See changelog on GitHub'), findsOneWidget);
+
+    Future<void> start() async {
+      await press(t, find.text('Update server'));
+      await settle(t, () => find.text('Update server').evaluate().length == 2, 'the question');
+      await t.pump(const Duration(milliseconds: 400));
+      await t.tap(find.text('Update server').last);
+      await t.pump();
+    }
+
+    server.refuse = 'Files of the app were changed on the server';
+    await start();
+    await settle(t, () => find.text(server.refuse).evaluate().isNotEmpty, 'the refusal');
+    server.refuse = '';
+
+    Map<String, dynamic> job(String state, [String error = '']) => {
+      'state': state,
+      'step': state == 'starting' ? 'Starting the new version' : '',
+      'from': '9.0.0',
+      'to': '9.1.0',
+      'error': error,
+      'at': 1767250000.0,
+    };
+    server.updating = [info(true, job('starting')), null, info(true, job('failed', 'It went back.'))];
+    await start();
+    await settle(
+      t,
+      () => find.text('The server is starting again…').evaluate().isNotEmpty,
+      'the time without a server',
+    );
+    await settle(t, () => find.text('It went back.').evaluate().isNotEmpty, 'the reason');
+
+    server.updating = [info(true, job('starting')), info(false, job('done'))];
+    await start();
+    await settle(t, () => find.textContaining('The server now runs 9.1.0').evaluate().isNotEmpty, 'the end');
+    await settle(t, () => find.text('Update this app').evaluate().isNotEmpty, 'only the app is left');
+    expect(server.posts['/api/updates/server'], hasLength(3));
+    await press(t, find.text('Later'));
+    await settle(t, () => find.text('Update this app').evaluate().isEmpty, 'it is put away');
+
+    app.router.go('settings');
+    await settle(t, () => find.text('Look for updates').evaluate().isNotEmpty, 'the setting');
+    final row = find.ancestor(of: find.text('Look for updates'), matching: find.byType(SetRow)).first;
+    await press(t, find.descendant(of: row, matching: find.text('Off')));
+    await settle(t, () => !server.updateCheck, 'it is off');
+    await finish(t);
+  });
+
+  testWidgets('an older server: updated by hand, no button', (t) async {
+    await launch(t);
+    server.version = '0.3.1';
+    await t.runAsync(app.loadBoot);
+    await settle(t, () => find.textContaining('git pull && ./install.sh').evaluate().isNotEmpty, 'the notice');
+    expect(find.text('Update server'), findsNothing);
     await finish(t);
   });
 

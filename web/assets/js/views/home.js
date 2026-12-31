@@ -4,6 +4,7 @@ import { el, icon, clear, ago, avatarFor, platformLabel, api, app } from '../uti
 import { state, on, hermesUp } from '../app.js';
 import { talkButton, NEEDS_HTTPS } from '../talk.js';
 import { liveCallSupported } from '../live_call.js';
+import { updateCard } from '../updates.js';
 
 export const hasList = false;
 export const hasDetail = () => true;
@@ -55,6 +56,7 @@ export function renderMain(main) {
     clear(main).append(el('div', { class: 'pane-body' }, el('div', { class: 'home' },
       el('h1', { text: hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening' }),
       el('p', { class: 'lead-text', text: `${app.name} is ${state.gatewayConnected ? 'ready' : 'offline: the Hermes gateway is not running'}.` }),
+      updateCard(),
       talkPanel(),
       rows.length ? el('div', { class: 'section-title', text: 'Recent conversations' }) : null,
       rows.length ? el('div', { class: 'home-recent' }, rows.map(s => el('a', { class: 'item', href: `#/chats/${s.profile}/${encodeURIComponent(s.id)}` },
@@ -86,6 +88,6 @@ function start() {
   draw();
   const load = () => api('/api/hermes/sessions?profile=all').then(r => { recent = r.sessions; again(); }).catch(() => {});
   load();
-  for (const ev of ['boot', 'status', 'ws:gateway']) unsubs.push(on(ev, again));
+  for (const ev of ['boot', 'status', 'ws:gateway', 'update']) unsubs.push(on(ev, again));
   unsubs.push(on('ws:sessions_changed', load));
 }

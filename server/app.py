@@ -20,7 +20,7 @@ from .fsutil import WriteError, atomic_write
 from .gateway_bridge import GatewayBridge, GatewayError
 from .hermes_store import HermesStore
 from .security import bearer, guard, origin_ok
-from . import agentline, app_platform, approvals, auth, channel, documents, followup, hermes_voice, live, move_run, news, owner_input, pictures, platforms, reads, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, voice
+from . import agentline, app_platform, approvals, auth, channel, documents, followup, hermes_voice, live, move_run, news, owner_input, pictures, platforms, reads, redact, routes_claude_live, routes_extra, routes_settings, servers, settings, tidy, updates, voice
 from .hermes_store import remember_app_chat, subagents_of
 
 log = logging.getLogger("ham.app")
@@ -165,6 +165,7 @@ async def api_bootstrap(request):
         "bridge": bridge.status(),
         "home": str(config.HOME),
         "import_storage": config.IMPORT_STORAGE,
+        "update": request.app["updates"].view(),
     })
 
 
@@ -938,6 +939,11 @@ async def on_startup(app):
         app["new_voices"] = asyncio.create_task(hermes_voice.adopt_new_agents(app["bridge"]))
 
 
+async def close_sockets(app):
+    """Apps and browsers connect again by themselves. Without this, stopping waits for them for up to a minute."""
+    await asyncio.gather(*(c.ws.close(code=1001) for c in list(app["browsers"])), return_exceptions=True)
+
+
 async def on_cleanup(app):
     app["poller"].cancel()
     if "new_voices" in app:
@@ -1009,6 +1015,8 @@ def make_app(port: int | None = None) -> web.Application:
     tidy.register(app)
     move_run.register(app)
     servers.register(app)
+    updates.register(app)
+    app.on_shutdown.append(close_sockets)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     return app
@@ -1026,7 +1034,9 @@ def main():
     if not auth.password_set():
         auth.setup_code()
         log.info("no password yet: run `./ham setup-link` and open the link it prints")
-    web.run_app(app, host=config.HOST, port=config.PORT, access_log=None, print=None)
+    updates.restartable = True
+    web.run_app(app, host=config.HOST, port=config.PORT, access_log=None, print=None, shutdown_timeout=10)
+    updates.hand_over()
 
 
 if __name__ == "__main__":

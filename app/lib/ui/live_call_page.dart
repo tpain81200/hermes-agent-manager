@@ -17,6 +17,7 @@ import '../core/native.dart';
 import '../live/live_call.dart';
 import '../live/live_core.dart';
 import 'cards.dart';
+import 'bottom.dart';
 import 'dialogs.dart';
 import 'kit.dart';
 import 'player.dart';
@@ -369,41 +370,43 @@ class _LiveCallPageState extends State<LiveCallPage> with SingleTickerProviderSt
                               ),
                             ),
                           ),
-                          Padding(
-                            padding: EdgeInsets.fromLTRB(16, 12, 16, small ? 12 : 26),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  if (Native.phone) ...[
-                                    ValueListenableBuilder(
-                                      valueListenable: Native.route,
-                                      builder: (context, route, _) => _SpeakerButton(route, on: call != null),
-                                    ),
-                                    SizedBox(width: ptt ? 10 : 20),
-                                  ],
-                                  if (ptt)
-                                    _HoldButton(call: call, on: state == CallState.hearing)
-                                  else
+                          KeepClear(
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(16, 12, 16, small ? 12 : 26),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    if (Native.phone) ...[
+                                      ValueListenableBuilder(
+                                        valueListenable: Native.route,
+                                        builder: (context, route, _) => _SpeakerButton(route, on: call != null),
+                                      ),
+                                      SizedBox(width: ptt ? 10 : 20),
+                                    ],
+                                    if (ptt)
+                                      _HoldButton(call: call, on: state == CallState.hearing)
+                                    else
+                                      _RoundButton(
+                                        icon: muted ? 'micOff' : 'mic',
+                                        label: muted ? 'Unmute' : 'Mute',
+                                        fill: muted ? p.text : p.panel2,
+                                        line: muted ? p.text : p.border2,
+                                        color: muted ? p.bg : p.text,
+                                        onTap: call == null ? null : () => call.setMuted(!call.muted),
+                                      ),
+                                    SizedBox(width: Native.phone ? (ptt ? 10 : 20) : 28),
                                     _RoundButton(
-                                      icon: muted ? 'micOff' : 'mic',
-                                      label: muted ? 'Unmute' : 'Mute',
-                                      fill: muted ? p.text : p.panel2,
-                                      line: muted ? p.text : p.border2,
-                                      color: muted ? p.bg : p.text,
-                                      onTap: call == null ? null : () => call.setMuted(!call.muted),
+                                      icon: 'phoneOff',
+                                      label: call == null ? 'Cancel' : 'End',
+                                      fill: p.red,
+                                      line: p.red,
+                                      color: p.onSolid,
+                                      onTap: _leave,
                                     ),
-                                  SizedBox(width: Native.phone ? (ptt ? 10 : 20) : 28),
-                                  _RoundButton(
-                                    icon: 'phoneOff',
-                                    label: call == null ? 'Cancel' : 'End',
-                                    fill: p.red,
-                                    line: p.red,
-                                    color: p.onSolid,
-                                    onTap: _leave,
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),

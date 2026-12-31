@@ -1,4 +1,6 @@
 /.venv/
+/.venv.new
+/.venv.old
 /data/
 /backups/
 /ham.env

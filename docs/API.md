@@ -53,7 +53,7 @@ Authorization: Bearer hamt_...
 
 ```json
 {
-  "app": "hermes-agent-manager", "version": "0.3.1", "api": 1,
+  "app": "hermes-agent-manager", "version": "0.4.0", "api": 1,
   "name": "Hermes",
   "agents": [
     {"id": "default", "label": "Hermes", "picture": "",
@@ -204,7 +204,7 @@ Rules: while `state.prompts` or a private request is open, do not send speech. T
 
 ```json
 {
-  "name": "Hermes", "timezone": "America/New_York", "platform": "auto", "public_hosts": [], "archive_helpers": true,
+  "name": "Hermes", "timezone": "America/New_York", "platform": "auto", "public_hosts": [], "archive_helpers": true, "update_check": true,
   "agents": {"default": {"label": "Hermes", "custom_label": "", "hidden": false, "fish_voice": "", "piper_voice": "", "chat": "auto",
                          "everywhere": true, "chats": [{"key": "...", "platform": "telegram", "title": "..."}], "stt_model": "base"}},
   "voice": {"engine": "auto", "fish_model": "s2.1-pro-free", "fish_voice": "", "piper_voice": "",
@@ -277,14 +277,45 @@ and `up` says whether messages can reach it.
 
 No route returns a sign-in. `502` with a text means that the other server is away or wants a new sign-in.
 
-## 10. Other routes the web app uses
+## 10. Updates
+
+`update` in the start-up data, and `GET /api/updates`, which adds `blocked`: why the server could not update itself now (empty when it could).
+
+```json
+{
+  "check": true, "checked_at": 0.0, "error": "",
+  "server": {"version": "0.4.0", "latest": "0.5.0", "behind": true, "gateway_restart": false},
+  "apps": {"android": {"version": "0.5.0", "url": "https://..."}, "linux": {}, "macos": {}},
+  "app_latest": "0.5.0", "changelog": "https://...",
+  "job": {"state": "done", "step": "", "from": "0.3.1", "to": "0.4.0", "error": "", "at": 0.0}
+}
+```
+
+- A client compares its own version with `apps.<platform>.version`: that download exists. Platforms without one use `app_latest`.
+- A server without `update` is older than 0.4.0.
+- `POST /api/updates/check {}` looks again. `POST /api/updates/server {"confirm": true}` starts the update, or answers `409` with the reason.
+  Then ask `GET /api/updates` until `job.state` is `done` or `failed` (before: `preparing`, `installing`, `starting`). The server is away for
+  a while and may answer in between while it is only being tried.
+
+### Publishing a version
+
+1. The same number in `server/config.py` (`VERSION`), `release.json` (`version`) and the first heading of `CHANGELOG.md`.
+2. When the app changed too: `app/pubspec.yaml` (with a higher number after the `+`), `appVersion` in `app/lib/core/updates.dart`, and `app` in
+   `release.json`. Else leave all three, and nobody is told to install an app.
+3. When the Hermes gateway has to be restarted for it: add the version to `gateway_restart` in `release.json`.
+4. The version before must still be able to read the files in `data/`, because a server can go back.
+
+The tests check 1 and 2. Servers see the version as soon as it is on the branch, apps when GitHub has built the download: its version is the
+last word of the release's title.
+
+## 11. Other routes the web app uses
 
 Scheduled jobs: `GET /api/cron/jobs`, `GET /api/cron/runs?profile=&job=`, `POST /api/cron/{pause,resume,trigger,delete,update}`
 with `{"profile", "job", "confirm": true}`. Skills, memory, logs: `/api/manage/*`. Skills hub, toolsets, plugins, MCP: `/api/caps/*`.
 Agent-to-agent conversations: `/api/agentline`. Claude Code: `/api/claude/*` and `cc.*` socket operations. These work with a token too,
 but may change between versions; read `server/` before depending on them.
 
-## 11. Errors
+## 12. Errors
 
 `{"error": "text for the user"}` with a 4xx or 5xx status. `502` means Hermes refused or is not running. Changes that need care want
 `"confirm": true`; ask the user first.

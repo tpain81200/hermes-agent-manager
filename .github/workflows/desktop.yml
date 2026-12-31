@@ -23,15 +23,16 @@ jobs:
           channel: stable
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libasound2-dev libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - run: flutter pub get
-      - run: flutter build linux --release
+      - run: flutter build linux --release --dart-define=HAM_REPO=$GITHUB_REPOSITORY
       - name: Publish as the "linux-latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VERSION=$(sed -nE 's/^version: ([0-9.]+).*/\1/p' pubspec.yaml) # last word of the title: server/updates.py reads it
           tar -C build/linux/x64/release/bundle -czf ../hermes-agent-manager-linux-x64.tar.gz .
           gh release delete linux-latest --yes --cleanup-tag || true
           gh release create linux-latest ../hermes-agent-manager-linux-x64.tar.gz \
-            --target "$GITHUB_SHA" --title "Linux app (latest)" \
+            --target "$GITHUB_SHA" --title "Linux app $VERSION" \
             --notes "Built from $GITHUB_SHA. Unpack into a folder and run the program inside."
 
   macos:
@@ -46,14 +47,15 @@ jobs:
           flutter-version: '3.50.4'
           channel: stable
       - run: flutter pub get
-      - run: flutter build macos --release
+      - run: flutter build macos --release --dart-define=HAM_REPO=$GITHUB_REPOSITORY
       - run: lipo build/macos/Build/Products/Release/*.app/Contents/MacOS/* -verify_arch arm64 x86_64
       - name: Publish as the "macos-latest" release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          VERSION=$(sed -nE 's/^version: ([0-9.]+).*/\1/p' pubspec.yaml) # last word of the title: server/updates.py reads it
           ditto -c -k --keepParent build/macos/Build/Products/Release/*.app ../hermes-agent-manager-macos.zip
           gh release delete macos-latest --yes --cleanup-tag || true
           gh release create macos-latest ../hermes-agent-manager-macos.zip \
-            --target "$GITHUB_SHA" --title "macOS app (latest)" \
+            --target "$GITHUB_SHA" --title "macOS app $VERSION" \
             --notes "Built from $GITHUB_SHA. Not signed by Apple: after the first blocked launch, choose Open Anyway in System Settings, Privacy & Security."

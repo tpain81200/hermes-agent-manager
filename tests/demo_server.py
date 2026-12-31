@@ -22,7 +22,7 @@ PORT = int(sys.argv[1])
 TMP = Path(tempfile.mkdtemp(prefix="ham-demo-"))
 HOME = TMP / "hermes"
 os.environ.update(HAM_HERMES_HOME=str(HOME), HAM_DATA_DIR=str(TMP / "data"), HAM_CLAUDE_DIR=str(TMP / "claude"), HAM_HOST="127.0.0.1",
-                  HAM_PORT=str(PORT), HAM_BACKUP_DIR=str(TMP / "backups"), HAM_TAILSCALE="0", HAM_TIMEZONE="UTC", HAM_GATEWAY_UNIT="none",
+                  HAM_PORT=str(PORT), HAM_BACKUP_DIR=str(TMP / "backups"), HAM_TAILSCALE="0", HAM_UPDATE_CHECK=os.environ.get("HAM_UPDATE_CHECK", "0"), HAM_TIMEZONE="UTC", HAM_GATEWAY_UNIT="none",
                   HAM_CRONTAB_FILE="/dev/null", HAM_OWNER_INPUT_DIR=str(TMP / "oi"))
 sys.path.insert(0, str(ROOT))
 

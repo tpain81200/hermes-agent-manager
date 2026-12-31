@@ -3,7 +3,7 @@
 //
 // The typed value only ever lives in the password field and in the one POST that hands it to the waiting helper.
 // It is never put in app state, storage, the URL, the live socket, a toast or a log. Requests are shown by label.
-import { el, icon, api, app, toast, copyText, avatarFor, timeOfDay } from './util.js';
+import { el, icon, api, app, toast, copyText, avatarFor, timeOfDay, keepClear } from './util.js';
 
 const S = { pending: [], recent: [], terminalUrl: '', skew: 0, loaded: false };
 const mounts = new Set();          // {node, profile, render}
@@ -201,6 +201,7 @@ function renderBanner() {
     banner = el('button', { class: 'oi-banner', type: 'button' });
     banner.addEventListener('click', () => openDialog());
     document.body.append(banner);
+    keepClear();
   }
   if (banner.dataset.sig !== text) {
     banner.dataset.sig = text;

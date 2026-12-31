@@ -6,38 +6,30 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'bottom.dart';
 import 'kit.dart';
 import 'parts.dart';
 
 // ------------------------------------------------------------------------------------------ short messages
 
 class _Toast {
-  _Toast(this.text, this.kind, this.onTap);
+  _Toast(this.text, this.kind);
   final String text, kind;
-  final VoidCallback? onTap;
   Timer? timer;
 }
 
 final _toasts = ValueNotifier<List<_Toast>>(const []);
 
 /// [kind] is '', 'ok' or 'err'.
-void toast(String text, [String kind = '', VoidCallback? onTap]) {
-  final t = _Toast(text, kind, onTap);
-  t.timer = Timer(
-    Duration(
-      milliseconds: onTap != null
-          ? 12000
-          : kind == 'err'
-          ? 6000
-          : 3200,
-    ),
-    () => _close(t),
-  );
+void toast(String text, [String kind = '']) {
+  final t = _Toast(text, kind);
+  t.timer = Timer(Duration(milliseconds: kind == 'err' ? 6000 : 3200), () => _close(t));
   _toasts.value = [..._toasts.value, t];
 }
 
 /// For tests and on sign-out.
 void clearToasts() {
+  clearNews();
   for (final t in [..._toasts.value]) {
     _close(t);
   }
@@ -60,12 +52,8 @@ class ToastLayer extends StatelessWidget {
     final p = context.pal, phone = MediaQuery.sizeOf(context).width <= 760;
     Widget one(_Toast t) => Semantics(
       liveRegion: true,
-      button: t.onTap != null,
       child: GestureDetector(
-        onTap: () {
-          _close(t);
-          t.onTap?.call();
-        },
+        onTap: () => _close(t),
         child: Container(
           margin: const EdgeInsets.only(top: 8),
           constraints: const BoxConstraints(minWidth: 240, maxWidth: 420),
@@ -103,15 +91,22 @@ class ToastLayer extends StatelessWidget {
     );
     return ValueListenableBuilder(
       valueListenable: _toasts,
-      builder: (context, list, _) => SafeArea(
-        child: Align(
-          alignment: phone ? Alignment.topCenter : Alignment.bottomRight,
-          child: Padding(
-            padding: EdgeInsets.all(phone ? 12 : 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: phone ? CrossAxisAlignment.center : CrossAxisAlignment.end,
-              children: [for (final t in list) one(t)],
+      builder: (context, list, _) => AboveControls(
+        level: 2,
+        child: SafeArea(
+          child: Align(
+            alignment: phone ? Alignment.bottomCenter : Alignment.bottomRight,
+            child: Padding(
+              padding: phone ? const EdgeInsets.fromLTRB(10, 10, 10, 8) : const EdgeInsets.fromLTRB(16, 16, 16, 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: phone ? CrossAxisAlignment.center : CrossAxisAlignment.end,
+                children: [
+                  for (final t in list) one(t),
+                  if (list.isNotEmpty) const SizedBox(height: 8),
+                  const NewsCard(),
+                ],
+              ),
             ),
           ),
         ),
