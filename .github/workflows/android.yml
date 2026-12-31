@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/android.yml']
+    paths: ['app/**', '.github/publish.sh', '.github/workflows/android.yml']
 
 permissions:
   contents: write
@@ -43,9 +43,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(sed -nE 's/^version: ([0-9.]+).*/\1/p' pubspec.yaml) # last word of the title: server/updates.py reads it
           cp build/app/outputs/flutter-apk/app-release.apk ../hermes-agent-manager.apk
-          gh release delete android-latest --yes --cleanup-tag || true
-          gh release create android-latest ../hermes-agent-manager.apk \
-            --target "$GITHUB_SHA" --title "Android app $VERSION" \
-            --notes "Built from $GITHUB_SHA. If the signing key differs from the installed app, uninstall that one first."
+          ../.github/publish.sh android-latest "Android app" hermes-agent-manager.apk "Built from $GITHUB_SHA. If the signing key differs from the installed app, uninstall that one first."

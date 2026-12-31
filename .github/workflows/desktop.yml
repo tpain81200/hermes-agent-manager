@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['app/**', '.github/workflows/desktop.yml']
+    paths: ['app/**', '.github/publish.sh', '.github/workflows/desktop.yml']
 
 permissions:
   contents: write
@@ -28,12 +28,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(sed -nE 's/^version: ([0-9.]+).*/\1/p' pubspec.yaml) # last word of the title: server/updates.py reads it
           tar -C build/linux/x64/release/bundle -czf ../hermes-agent-manager-linux-x64.tar.gz .
-          gh release delete linux-latest --yes --cleanup-tag || true
-          gh release create linux-latest ../hermes-agent-manager-linux-x64.tar.gz \
-            --target "$GITHUB_SHA" --title "Linux app $VERSION" \
-            --notes "Built from $GITHUB_SHA. Unpack into a folder and run the program inside."
+          ../.github/publish.sh linux-latest "Linux app" hermes-agent-manager-linux-x64.tar.gz "Built from $GITHUB_SHA. Unpack into a folder and run the program inside."
 
   macos:
     runs-on: macos-15-intel # GitHub often has no Apple silicon free; the app is built for both
@@ -53,9 +49,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          VERSION=$(sed -nE 's/^version: ([0-9.]+).*/\1/p' pubspec.yaml) # last word of the title: server/updates.py reads it
           ditto -c -k --keepParent build/macos/Build/Products/Release/*.app ../hermes-agent-manager-macos.zip
-          gh release delete macos-latest --yes --cleanup-tag || true
-          gh release create macos-latest ../hermes-agent-manager-macos.zip \
-            --target "$GITHUB_SHA" --title "macOS app $VERSION" \
-            --notes "Built from $GITHUB_SHA. Not signed by Apple: after the first blocked launch, choose Open Anyway in System Settings, Privacy & Security."
+          ../.github/publish.sh macos-latest "macOS app" hermes-agent-manager-macos.zip "Built from $GITHUB_SHA. Not signed by Apple: after the first blocked launch, choose Open Anyway in System Settings, Privacy & Security."
