@@ -30,6 +30,14 @@ jobs:
       - name: Libraries the native audio code needs for tests
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang cmake ninja-build pkg-config libgtk-3-dev liblzma-dev libasound2-dev libsecret-1-dev libjsoncpp-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       - run: flutter test
+      - name: Sign with the permanent key, when the repository has one
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          [ -n "$KEYSTORE" ] || exit 0
+          printf '%s' "$KEYSTORE" | base64 -d > android/release.jks
+          printf 'storeFile=release.jks\nstorePassword=%s\nkeyAlias=release\nkeyPassword=%s\n' "$KEYSTORE_PASSWORD" "$KEYSTORE_PASSWORD" > android/key.properties
       - run: flutter build apk --release
       - name: Publish as the "android-latest" release
         env:
@@ -39,4 +47,4 @@ jobs:
           gh release delete android-latest --yes --cleanup-tag || true
           gh release create android-latest ../hermes-agent-manager.apk \
             --target "$GITHUB_SHA" --title "Android app (latest)" \
-            --notes "Built from $GITHUB_SHA. Signed with a temporary key: uninstall the old app before installing a newer one."
+            --notes "Built from $GITHUB_SHA. If the signing key differs from the installed app, uninstall that one first."
