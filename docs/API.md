@@ -194,6 +194,8 @@ Event types worth handling: `message.start`, `message.delta` (`payload.text` is 
 `GET /api/live/notices?after=<at>` lists those of the last day, for a client that was not connected. Browsers can subscribe to Web Push:
 `GET /api/push`, `POST /api/push/subscribe {"subscription"}`, `POST /api/push/unsubscribe {"endpoint"}`. The messages are encrypted for the
 browser and go through its maker's push service; no account is needed.
+The iPhone app: `POST /api/push/apple {"token", "app": "<bundle id>", "sandbox": false, "news": true, "calls": true}` -> `{"ok", "on"}`. `on` says
+whether this server has a key for that app and so reaches it when it is closed. `POST /api/push/apple/remove {}` ends it, as signing out does.
 
 Rules: while `state.prompts` or a private request is open, do not send speech. Those must be answered by touch, and the server refuses
 `live_send` while a prompt is open. Mute the microphone or use echo cancellation while speaking.

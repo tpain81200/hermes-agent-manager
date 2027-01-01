@@ -19,7 +19,7 @@ from urllib.parse import quote
 from aiohttp import web
 
 from . import config, cron, live, pictures, platforms, redact
-from .followup import Followup, push
+from .followup import Followup, apns, push
 from .gateway_bridge import GatewayError
 
 log = logging.getLogger("ham.news")
@@ -104,6 +104,8 @@ class Desk:
         entry = {**entry, "id": uuid.uuid4().hex, "at": time.time()}
         self.news = [n for n in self.news if n["at"] > time.time() - KEEP_S][-(KEEP - 1):] + [entry]
         await self.app["broadcast"](self.app, {"type": "news", "notice": entry}, own=own)
+        if apns:
+            self._spawn(apns.send_all(entry, "news"))
         return entry
 
     # ------------------------------------------------------------------ looking

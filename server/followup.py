@@ -21,9 +21,9 @@ from .gateway_bridge import GatewayError
 from .security import bearer
 
 try:
-    from . import push
-except ImportError:  # the cryptography package is missing: everything but Web Push works
-    push = None
+    from . import apns, push
+except ImportError:  # the cryptography package is missing: everything but push works
+    apns = push = None
 
 log = logging.getLogger("ham.followup")
 
@@ -159,6 +159,7 @@ class Center:
         await self.app["broadcast"](self.app, {"type": "notice", "notice": notice})
         if push:
             self.spawn(push.send_all(notice))
+            self.spawn(apns.send_all(notice, "calls"))
 
     def told(self, profile: str, sid: str) -> bool:
         """Was a call in this conversation just reported as done? Then its answer is not news a second time."""
@@ -171,6 +172,7 @@ class Center:
         await self.app["broadcast"](self.app, {"type": "notice", "notice": notice}, own=True)
         if push:
             self.spawn(push.send_all(notice))
+            self.spawn(apns.send_all(notice, "calls"))
 
 
 def jerr(message, status=400):
@@ -231,6 +233,8 @@ def register(app: web.Application) -> None:
     r.add_get("/api/push", push_info)
     r.add_post("/api/push/subscribe", push_subscribe)
     r.add_post("/api/push/unsubscribe", push_unsubscribe)
+    if apns:
+        apns.register(app)
 
     async def cleanup(app):
         for t in list(center.tasks):

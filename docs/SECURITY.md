@@ -26,4 +26,4 @@ private network or behind HTTPS, and pick a long password.
   (tmpfs); macOS has no such place, so there it is in your private temporary folder until it is read or expires.
 - All agents run as the same user. The checks between them stop mistakes, not a hostile program running as you.
 
-What leaves the computer: a look for updates at GitHub, without anything about you (docs/INSTALL.md, can be turned off); text spoken in calls and voice notes goes to Fish Audio when that voice is used; whatever Hermes itself sends to its models and chat apps.
+What leaves the computer: a look for updates at GitHub, without anything about you (docs/INSTALL.md, can be turned off); text spoken in calls and voice notes goes to Fish Audio when that voice is used; with an Apple push key, the title and a short preview of each notification go to Apple (docs/IOS-PUSH.md); whatever Hermes itself sends to its models and chat apps.

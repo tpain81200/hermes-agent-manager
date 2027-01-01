@@ -10,7 +10,7 @@ installation. It runs next to Hermes on Linux or macOS, for one owner, with a pa
 - **Agents are discovered**: each Hermes profile appears by itself. Names, order, voices and the main chat are set in Settings.
 - **Several servers as one**: add other Hermes Agent Manager servers in Settings, and all their agents appear in one list: chats, Live calls,
   approvals, jobs and voices. A server that is switched off does not disturb the rest.
-- **Notifications** (app): new messages, questions and finished jobs, from all servers, without a push account.
+- **Notifications** (app): new messages, questions and finished jobs, from all servers, without a push account (a closed iPhone app needs an [Apple push key](docs/IOS-PUSH.md)).
 - **Pictures**: give each agent its own.
 - **Updates**: the app says when a newer version is out and what is behind, and the server updates itself with one tap ([what is new](CHANGELOG.md)).
 - **Private requests**: an agent can ask for a password or a yes/no; the answer never enters the chat or the model.
@@ -98,7 +98,7 @@ A key and voice already set up in Hermes are used until you choose something her
 | `app/` | The Flutter app for phones and computers, with the same pages as the web app |
 | `tools/` | `ask-owner`, the helper agents use for private requests |
 | `tests/` | `./ham test`, and `./ham test --browser` with headless Chrome. Offline: they never touch your real Hermes |
-| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [the app as your only chat app](docs/PLATFORM.md), [iPhone push and CarPlay, not built](docs/IOS-PUSH.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
+| `docs/` | [Install](docs/INSTALL.md), [connect the app](docs/CONNECT.md), [in the car](docs/CAR.md), [the app as your only chat app](docs/PLATFORM.md), [iPhone push and CarPlay](docs/IOS-PUSH.md), [API for clients](docs/API.md), [security](docs/SECURITY.md) |
 
 ## Limits
 
