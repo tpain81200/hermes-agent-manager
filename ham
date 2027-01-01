@@ -115,6 +115,7 @@ case "${1:-help}" in
     if [ -f "$PLIST" ] || [ -f "$UNIT" ]; then start; fi ;; # so it learns its new name at once
   test) shift; exec tests/run.sh "$@" ;;
   voice) shift; venv; exec .venv/bin/python -m server.hermes_voice "$@" ;;
+  apple-push) shift; venv; exec .venv/bin/python -m server.apns "$@" ;;
   platform)
     shift; venv
     if [ "${1:-}" = move ]; then shift; exec .venv/bin/python -m server.platform_move "$@"; fi
@@ -142,6 +143,7 @@ case "${1:-help}" in
 ./ham voice               which voice Hermes uses; add `apply` for the one from Settings, `restore` for the one before
 ./ham platform on|off AGENT   the app as the chat platform of an agent; `status` shows all
 ./ham platform move   take a conversation over from another chat app (docs/PLATFORM.md)
+./ham apple-push FILE     the key for notifications on iPhones whose app is closed (docs/IOS-PUSH.md); `off` removes it
 ./ham uninstall           remove the service, keep the files
 Settings that must exist before the start go in ham.env (see docs/INSTALL.md).
 TXT

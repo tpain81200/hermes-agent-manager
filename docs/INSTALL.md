@@ -100,12 +100,12 @@ it are only yours. Claude Code, the Agent Line, system jobs and the general voic
 ## Notifications (native app)
 
 New messages, questions that wait for you, and finished or failed jobs. On by default; Settings, *This app* turns it off. A tap opens the
-conversation. No push service and no account are involved, and that sets the limits:
+conversation. Except on iPhones with a push key, no push service and no account are involved, and that sets the limits:
 
 | | Works | Limits |
 |---|---|---|
 | Android | also with the app closed | A small lasting notification, and some battery: the app keeps one connection open. After a restart of the phone open the app once. Some phones stop apps to save battery: set its battery use to *Unrestricted* |
-| iPhone | while the app is open and about half a minute after | A closed app cannot be told anything without Apple's paid push service. Use the web app's notice after calls, or your chat app, for that |
+| iPhone | while the app is open and about half a minute after; always, when the server has an Apple push key | A closed app can only be told through Apple's push service: [iPhone push](IOS-PUSH.md). Without a key, use the web app's notice after calls, or your chat app |
 | macOS, Linux | while the app runs, also minimised | Linux needs `notify-send` |
 | Windows | inside the app only | |
 
