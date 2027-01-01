@@ -12,6 +12,7 @@ import UserNotifications
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    UNUserNotificationCenter.current().delegate = Taps.shared // now: later would miss the tap that starts the app
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }
 
@@ -21,17 +22,46 @@ import UserNotifications
       native = Native(r.messenger())
     }
   }
+
+  // MARK: Apple's push service (docs/IOS-PUSH.md)
+
+  override func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    native?.pushToken(deviceToken)
+    super.application(application, didRegisterForRemoteNotificationsWithDeviceToken: deviceToken)
+  }
+
+  /// Also in a build without push (APP_PUSH = NO): the app then tells what it can itself.
+  override func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
+    NSLog("no Apple push: \(error.localizedDescription)")
+  }
+}
+
+/// A tap on a notification, the app's own or one that came through Apple: both carry the page. While the app is on the
+/// screen iOS shows neither, because there is no `willPresent` here; the app then shows a card itself.
+final class Taps: NSObject, UNUserNotificationCenterDelegate {
+  static let shared = Taps()
+  /// The page of the notification that started the app.
+  var page: String?
+  var tell: ((String?) -> Void)?
+
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    page = response.notification.request.content.userInfo["page"] as? String
+    tell?(page)
+    completionHandler()
+  }
 }
 
 /// The few things only iOS itself can do (lib/core/native.dart is the other side).
 /// A call registered with CallKit also appears on the CarPlay screen, like any phone call. That needs no CarPlay
 /// entitlement; an app icon on the CarPlay home screen would.
-final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelegate {
+final class Native: NSObject, CXProviderDelegate {
   private let channel: FlutterMethodChannel
   private let provider: CXProvider
   private let calls = CXCallController()
   private var call: UUID?
-  private var page: String?
   private var task = UIBackgroundTaskIdentifier.invalid
   private lazy var audio = AudioRoute { [weak self] route in self?.channel.invokeMethod("route", arguments: route) }
 
@@ -46,7 +76,7 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
     provider = CXProvider(configuration: c)
     super.init()
     provider.setDelegate(self, queue: nil)
-    UNUserNotificationCenter.current().delegate = self
+    Taps.shared.tell = { [weak self] in self?.channel.invokeMethod("open", arguments: $0) }
     channel.setMethodCallHandler { [weak self] c, result in
       self?.handle(c, result) ?? result(FlutterMethodNotImplemented)
     }
@@ -114,12 +144,38 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
       Share.used(a["id"] as? String ?? "")
       result(nil)
     case "opened":
-      result(page)
-      page = nil
+      result(Taps.shared.page)
+      Taps.shared.page = nil
+    case "push":
+      // The token comes back through the AppDelegate, each time and when it changes. Ending it needs no connection.
+      if a["on"] as? Bool == true {
+        UIApplication.shared.registerForRemoteNotifications()
+      } else {
+        UIApplication.shared.unregisterForRemoteNotifications()
+      }
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
   }
+
+  func pushToken(_ token: Data) {
+    channel.invokeMethod(
+      "pushToken",
+      arguments: [
+        "token": token.map { String(format: "%02x", $0) }.joined(), "app": Bundle.main.bundleIdentifier ?? "",
+        "sandbox": Native.sandbox,
+      ])
+  }
+
+  /// Which of Apple's two services the token is for. That is decided when the app is signed, not by Debug or Release: a build
+  /// signed for development has a profile inside that says so; one from TestFlight or the App Store has none.
+  private static let sandbox: Bool = {
+    guard let u = Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision"), let d = try? Data(contentsOf: u),
+      let s = String(data: d, encoding: .isoLatin1)
+    else { return false }
+    return s.range(of: "<key>aps-environment</key>\\s*<string>development</string>", options: .regularExpression) != nil
+  }()
 
   private func endTask() {
     guard task != .invalid else { return }
@@ -148,17 +204,5 @@ final class Native: NSObject, CXProviderDelegate, UNUserNotificationCenterDelega
   func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
     channel.invokeMethod("mute", arguments: action.isMuted)
     action.fulfill()
-  }
-
-  // MARK: a tap on a notification
-
-  func userNotificationCenter(
-    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-    withCompletionHandler completionHandler: @escaping () -> Void
-  ) {
-    let p = response.notification.request.content.userInfo["page"] as? String
-    page = p
-    channel.invokeMethod("open", arguments: p)
-    completionHandler()
   }
 }

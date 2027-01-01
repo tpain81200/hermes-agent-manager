@@ -444,7 +444,12 @@ class _ChatsListState extends State<ChatsList> with Every {
                           ),
                         ),
                         const SizedBox(width: 8),
-                        Faint(timeShort(last), size: 11.5),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: 80,
+                          ), // "Dec 31, 2026" must leave room for the rest
+                          child: FittedBox(fit: BoxFit.scaleDown, child: Faint(timeShort(last), size: 11.5)),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 2),

@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import 'api.dart';
+import 'apple_push.dart';
 import 'chat_controller.dart';
 import 'fmt.dart' as fmt;
 import 'gate.dart';
@@ -40,6 +41,7 @@ class AppState extends ChangeNotifier {
   final http.Client Function()? httpClient;
   final Connect connect;
   final router = AppRouter();
+  late final push = ApplePush(() => phase == Phase.signedIn ? _api : null, prefs, notifyListeners);
 
   Phase phase = Phase.starting;
 
@@ -267,7 +269,7 @@ class AppState extends ChangeNotifier {
     if (api != null) {
       api.onSignedOut = null;
       try {
-        await api.post('/api/logout', {}, timeout: const Duration(seconds: 5));
+        if (await push.remove(api)) await api.post('/api/logout', {}, timeout: const Duration(seconds: 5));
       } on ApiException {
         // The token stays valid on the server until it runs out; it is forgotten here.
       }
@@ -318,6 +320,7 @@ class AppState extends ChangeNotifier {
     if (phase != Phase.signedIn) return;
     _waited(null);
     unawaited(Native.stay(false));
+    push.stop();
     _pictures.clear();
     _readAt.clear();
     _servers = null;
@@ -547,6 +550,7 @@ class AppState extends ChangeNotifier {
       unawaited(refresh());
       unawaited(catchUpNotices());
       unawaited(_catchUpNews());
+      unawaited(push.tell());
       for (final sid in _ccWatched) {
         cc('cc.attach', {'sid': sid}).then((r) => ccAttached.value = (sid, asMap(r['state']))).ignore();
       }
@@ -562,6 +566,7 @@ class AppState extends ChangeNotifier {
         unawaited(loadBoot());
       case 'routes' || 'settings':
         unawaited(loadBoot());
+        if (m['type'] == 'settings') unawaited(push.tell());
       case 'claude_running':
         claudeRunning = asMaps(m['running']);
         notifyListeners();
@@ -593,6 +598,7 @@ class AppState extends ChangeNotifier {
     if (phase != Phase.signedIn) return;
     if (prefs.news) unawaited(Native.allow());
     unawaited(Native.stay(prefs.news && prefs.background));
+    push.start();
   }
 
   /// Is this conversation open in the app?
@@ -668,6 +674,7 @@ class AppState extends ChangeNotifier {
     _socket?.calm = false;
     _socket?.nudge();
     unawaited(refresh());
+    unawaited(push.tell());
     for (final e in _chats.values) {
       e.chat.cameBack();
     }

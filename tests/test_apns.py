@@ -22,7 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from server import apns, auth, config, followup, news, security  # noqa: E402
+from server import apns, auth, config, followup, news, routes_settings, security  # noqa: E402
 
 APP, A, B, C = "com.example.app", "a" * 64, "b" * 64, "c" * 64
 NEWS = {"kind": "reply", "profile": "default", "session_id": "s/1", "title": "Atlas", "text": "Done.", "page": "chats/default/s%2F1", "tag": "default:s/1"}
@@ -163,6 +163,77 @@ class Apple(unittest.IsolatedAsyncioTestCase):
             "Origin": f"http://127.0.0.1:{client.port}", "X-HAM-Request": "1"})).status, 400)
         await client.post("/api/push/apple/remove", json={}, headers=h)
         self.assertEqual(apns.load(), [])
+
+    async def test_settings(self):
+        """The key goes in through Settings, counts at once, and never comes out."""
+        app = web.Application(middlewares=[security.guard, auth.gate], client_max_size=32 << 20)
+        app["store"], told = None, []
+
+        async def broadcast(app, msg, **k):
+            told.append(msg)
+        app["broadcast"] = broadcast
+        routes_settings.register(app)
+        self.enterContext(mock.patch.object(routes_settings, "view", lambda store: {"apple_push": apns.status()}))
+        self.enterContext(mock.patch.object(auth, "signed_in", lambda r: r.headers.get("Cookie") == "in=1"))
+        client = TestClient(TestServer(app))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        app._state["port"] = client.port
+        good = {"Origin": f"http://127.0.0.1:{client.port}", "X-HAM-Request": "1", "Cookie": "in=1"}
+        url, given = "/api/settings/apple-push", self.file.read_text()
+        pem = json.loads(given)["key"]
+        stored = self.dir / "secrets" / "apns.json"
+        none, ready = {"set": False, "app": ""}, {"set": True, "app": APP}
+
+        async def post(body, headers=good, path=url):
+            r = await client.post(path, json=body, headers=headers)
+            text = await r.text()
+            self.assertNotIn(pem.splitlines()[1], text)
+            self.assertNotIn("PRIVATE KEY", text)
+            return r.status, json.loads(text)
+
+        for path in (url, url + "/remove"):  # only the signed-in owner, only from the app's own page
+            for drop, status in (("Cookie", 401), ("Origin", 403), ("X-HAM-Request", 403)):
+                self.assertEqual((await post({"file": given}, {k: v for k, v in good.items() if k != drop}, path))[0], status)
+            self.assertEqual((await post({"file": given}, {**good, "Origin": "https://evil.example"}, path))[0], 403)
+            self.assertEqual((await post({"file": given}, {**good, "X-HAM-Server": "1"}, path))[0], 403)
+            with mock.patch.object(config, "ALLOW_WRITES", False):
+                self.assertEqual((await post({"file": given}, path=path))[0], 403)
+        self.assertFalse(stored.exists())
+
+        with self.assertLogs(level="INFO") as logs:
+            status, out = await post({"file": given})
+            self.assertEqual((status, out["apple_push"]), (200, ready))
+            self.assertEqual(json.loads(stored.read_text()), {**json.loads(given), "sandbox": False})
+            self.assertEqual(stat.S_IMODE(stored.stat().st_mode), 0o600)
+            self.assertIn({"type": "settings"}, told)
+            self.add(A, "one")
+            self.assertEqual(await self.send(), 1)  # no restart needed
+
+            def other(key, password=serialization.NoEncryption()):
+                return key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, password).decode()
+            ids = {"key_id": "ABCDE12345", "team_id": "TEAM123456", "app": APP}
+            locked = other(self.private, serialization.BestAvailableEncryption(b"x"))
+            for bad in ({}, {"file": ""}, {"file": 5}, {"file": "hello"}, {"file": "[" * 9000}, {"file": "{}"}, {"file": pem}, {"file": pem, **ids, "team_id": "x"},
+                        {"file": pem, **ids, "app": "no way"}, {"file": pem, **ids, "app": 5}, {"file": locked, **ids},
+                        {"file": other(ec.generate_private_key(ec.SECP384R1())), **ids}, {"file": pem[:60], **ids}):
+                status, out = await post(bad)
+                self.assertEqual((status, list(out)), (400, ["ok", "error"]), bad)
+            self.assertEqual((await post({"file": "x" * 20000}))[0], 413)
+            async def long():  # without a length
+                for _ in range(5):
+                    yield b"x" * 9000
+            self.assertEqual((await client.post(url, data=long(), headers=good)).status, 413)
+            self.assertEqual(apns.status(), ready)  # the one before stays
+
+            status, out = await post({}, path=url + "/remove")
+            self.assertEqual((status, out["apple_push"], stored.exists()), (200, none, False))
+            self.assertEqual(await self.send(), 0)
+
+            self.assertEqual((await post({"file": "\ufeff" + pem.replace("\n", "\r\n"), **ids, "key_id": " abcde12345 "}))[0], 200)  # Apple's own file
+            self.assertEqual({k: v for k, v in apns.key().items() if k != "key"}, {**ids, "sandbox": False})
+            self.assertEqual(await self.send(), 1)
+        self.assertNotIn(pem.splitlines()[1], "\n".join(logs.output))
 
     async def test_news_and_call_notices_are_sent(self):
         got = []

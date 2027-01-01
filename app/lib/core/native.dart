@@ -53,7 +53,8 @@ class Native {
 
   static void Function(String what, Object? value)? _tell;
 
-  /// What the system tells the app: `open` (a page), `hangUp`, `mute` (yes or no), `callFailed`, `shared` (see [shared]).
+  /// What the system tells the app: `open` (a page), `hangUp`, `mute` (yes or no), `callFailed`, `shared` (see [shared]),
+  /// `pushToken` (apple_push.dart).
   static void listen(void Function(String what, Object? value) f) {
     _tell = f;
     if (!_has) return;
@@ -64,7 +65,7 @@ class Native {
 
   /// A newer notification with the same [tag] replaces the older one. False when it could not be shown.
   static Future<bool> notify(String title, String text, String page, {String tag = '', Uint8List? picture}) async {
-    if (Platform.isLinux) return _notifySend(title, text, page, picture);
+    if (Platform.isLinux && !likePhone) return _notifySend(title, text, page, picture);
     return await _do<bool>('notify', {
           'title': title,
           'text': text,
@@ -113,6 +114,11 @@ class Native {
 
   /// Asks for permission to show notifications, if that is still open.
   static Future<void> allow() => _do('allow');
+
+  /// iPhone: ask for the address Apple's push service has for this app, or give it up. It arrives as `pushToken`.
+  static Future<void> push(bool on) async {
+    if (likePhone || Platform.isIOS) await _do<void>('push', {'on': on});
+  }
 
   /// Android: keep the app connected when it is not on the screen or was swiped away.
   static Future<void> stay(bool on) async {

@@ -317,6 +317,41 @@ async def main():
             await asyncio.sleep(0.4)
             await shot("settings")
 
+            # ---- the key for iPhone notifications, one made for this test
+            from cryptography.hazmat.primitives import serialization
+            from cryptography.hazmat.primitives.asymmetric import ec
+            pem = ec.generate_private_key(ec.SECP256R1()).private_bytes(
+                serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+            push_row = "document.querySelector('[aria-label=\"Key file for iPhone notifications\"]').closest('.set-row')"
+
+            async def give(name, text):
+                await js(f"(() => {{ const t = new DataTransfer(); t.items.add(new File([{json.dumps(text)}], '{name}')); const i = {push_row}.querySelector('input[type=file]');"
+                         " i.files = t.files; i.dispatchEvent(new Event('change')); })()")
+            save_key = f"[...{push_row}.querySelectorAll('button')].find(b => b.textContent === 'Save')"
+            await give("AuthKey_ABCDE12345.p8", pem)
+            ok(await until(f"/straight from Apple/.test({push_row}.textContent) && !!{save_key}.offsetParent"), "a key file from Apple asks for three values")
+            await type_in("[aria-label='Team ID']", "TEAM123456")
+            await type_in("[aria-label='Bundle ID']", "com.example.app")
+            await js(f"{push_row}.scrollIntoView({{ block: 'center' }})")
+            await shot("settings-iphone-fields")
+            await js(f"{save_key}.click()")
+            ok(await until(f"/installed for the app com.example.app/.test({push_row}.textContent)"), "and is installed")
+            await js(f"[...{push_row}.querySelectorAll('button')].find(b => b.textContent === 'Remove').click()")
+            await until("!!document.querySelector('dialog, .modal, [role=dialog]')")
+            await js("[...document.querySelectorAll('button')].filter(b => b.textContent === 'Remove').pop().click()")
+            ok(await until(f"/Choose the key file/.test({push_row}.textContent)") and not (TMP / "data/secrets/apns.json").exists(), "Remove takes it away")
+            await give("photo.jpg", "nothing")
+            ok(await until(f"/not a key file/.test({push_row}.textContent) && !{save_key}.offsetParent"), "another file is refused")
+            await give("family.json", json.dumps({"key_id": "ABCDE12345", "team_id": "TEAM123456", "app": "com.example.app", "key": pem}))
+            await until(f"!!{save_key}.offsetParent")
+            await js(f"{save_key}.click()")
+            ok(await until(f"/installed for the app com.example.app/.test({push_row}.textContent) && !{save_key}.offsetParent"), "a ready key file is installed with one Save")
+            ok((TMP / "data/secrets/apns.json").stat().st_mode & 0o777 == 0o600, "with mode 600")
+            ok(not await js(f"document.documentElement.outerHTML.includes('{pem.splitlines()[1]}')"), "and the page does not show the key")
+            await js(f"{push_row}.scrollIntoView({{ block: 'center' }})")
+            await asyncio.sleep(0.4)
+            await shot("settings-iphone")
+
             # ---- home and calls
             await js("location.hash = '#/home'")
             ok(await until("document.querySelectorAll('.talk-hero .talk-btn').length === 2"), "Home has a Talk button for every agent")

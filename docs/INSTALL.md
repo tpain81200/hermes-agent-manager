@@ -105,7 +105,7 @@ conversation. Except on iPhones with a push key, no push service and no account 
 | | Works | Limits |
 |---|---|---|
 | Android | also with the app closed | A small lasting notification, and some battery: the app keeps one connection open. After a restart of the phone open the app once. Some phones stop apps to save battery: set its battery use to *Unrestricted* |
-| iPhone | while the app is open and about half a minute after; always, when the server has an Apple push key | A closed app can only be told through Apple's push service: [iPhone push](IOS-PUSH.md). Without a key, use the web app's notice after calls, or your chat app |
+| iPhone | while the app is open and about half a minute after; always, when the server has an Apple push key and the app was built with push | A closed app can only be told through Apple's push service: [iPhone push](IOS-PUSH.md). Without a key, use the web app's notice after calls, or your chat app |
 | macOS, Linux | while the app runs, also minimised | Linux needs `notify-send` |
 | Windows | inside the app only | |
 

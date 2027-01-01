@@ -9,7 +9,7 @@ import 'package:flutter/foundation.dart';
 import 'models.dart';
 
 /// The same as in pubspec.yaml (test/updates_test.dart).
-const appVersion = '0.4.0';
+const appVersion = '0.4.2';
 
 /// `owner/name` on GitHub, from the build. For a server that is too old to say where its versions come from.
 const _repo = String.fromEnvironment('HAM_REPO');

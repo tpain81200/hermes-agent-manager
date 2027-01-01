@@ -2,6 +2,14 @@
 
 The newest version is at the top. How to update: [docs/INSTALL.md](docs/INSTALL.md#updates).
 
+## 0.4.2
+
+- **iPhone notifications** in Settings, in the web app and in the app: choose the key file, save, done. No terminal and no restart. It shows
+  for which app a key is installed, never the key, and can remove it. Apple's own .p8 file works too, with three values typed in.
+- **The iPhone app** now uses that key: news arrives when the app is closed, a tap opens the conversation, and nothing is told twice. It needs
+  a new build from a paid Apple account ([iPhone push](docs/IOS-PUSH.md)); with a free one it builds without push. Not tried on a real iPhone yet.
+- The list of chats has room for dates of last year.
+
 ## 0.4.1
 
 - **Approval cards** show the whole command, also when it contains ``` marks itself. Before, part of it could be missing from the card.

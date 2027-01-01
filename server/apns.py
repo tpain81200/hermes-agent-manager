@@ -1,6 +1,7 @@
 """Apple push: tells an iPhone whose app is closed what happened (docs/IOS-PUSH.md).
 
-Only with a key from the developer account the app was built with. `./ham apple-push FILE` puts it into data/secrets/apns.json:
+Only with a key from the developer account the app was built with. Settings, iPhone notifications (server/routes_settings.py) or
+`./ham apple-push FILE` puts it into data/secrets/apns.json:
     {"key_id", "team_id", "app": <bundle id>, "key": <the text of the .p8 file>, "sandbox": true for Apple's test service}
 The devices are in data/apns.json. Both files have mode 600. Apple can read the short preview it delivers; known secrets are
 masked before (server/news.py, server/followup.py)."""
@@ -17,11 +18,12 @@ import time
 from pathlib import Path
 
 from aiohttp import web
+from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 
-from . import auth, config
+from . import auth, config, redact
 from .fsutil import atomic_write
 from .push import b64
 from .security import bearer
@@ -54,13 +56,13 @@ def _key_path() -> Path:
 
 def check_key(d) -> dict:
     """The key file, or ValueError in words for the owner."""
-    if not isinstance(d, dict) or not ID.match(str(d.get("key_id"))) or not ID.match(str(d.get("team_id"))) or not APP.match(str(d.get("app"))):
+    if not isinstance(d, dict) or not ID.fullmatch(str(d.get("key_id"))) or not ID.fullmatch(str(d.get("team_id"))) or not APP.fullmatch(str(d.get("app"))):
         raise ValueError("the file needs key_id, team_id, app and key")
     try:
         key = serialization.load_pem_private_key(str(d.get("key")).encode(), None)
-    except ValueError:
+    except (ValueError, TypeError, UnsupportedAlgorithm):  # TypeError: it has a password
         raise ValueError("the key in the file cannot be read") from None
-    if not isinstance(key, ec.EllipticCurvePrivateKey):
+    if not isinstance(key, ec.EllipticCurvePrivateKey) or not isinstance(key.curve, ec.SECP256R1):
         raise ValueError("this is not an Apple push key")
     return {**{k: d[k] for k in ("key_id", "team_id", "app", "key")}, "sandbox": d.get("sandbox") is True}
 
@@ -75,6 +77,46 @@ def key() -> dict | None:
     except (OSError, ValueError) as exc:
         log.warning("the Apple push key cannot be used: %s", exc)
         return None
+
+
+def read_file(text: str, key_id: str = "", team_id: str = "", app: str = "") -> dict:
+    """A key file as text: ours (JSON), or Apple's own .p8 with the three values that are not in it."""
+    text = text.lstrip("\ufeff").strip()
+    if "PRIVATE KEY-----" in text and not text.startswith("{"):
+        key_id, team_id, app = key_id.strip().upper(), team_id.strip().upper(), app.strip()
+        if not ID.fullmatch(key_id) or not ID.fullmatch(team_id):
+            raise ValueError("the key ID and the team ID each have 10 letters and digits")
+        if not APP.fullmatch(app):
+            raise ValueError("the bundle ID looks like com.example.app")
+        return check_key({"key_id": key_id, "team_id": team_id, "app": app, "key": text + "\n"})
+    try:
+        d = json.loads(text)
+    except (ValueError, RecursionError):
+        raise ValueError("this is not a key file") from None
+    return check_key(d)
+
+
+def store(k: dict) -> None:
+    """Counts from the next message on, without a restart. *k* comes from check_key."""
+    if httpx is None:
+        raise ValueError("a Python package for Apple push is missing on the server: run ./install.sh there")
+    for line in k["key"].splitlines():
+        if len(line) > 30 and "-----" not in line:
+            redact.register_secret(line)  # masked in anything shown or logged, should it ever turn up
+    _key_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    atomic_write(_key_path(), json.dumps(k), mode=0o600)
+    _jwt.clear()
+
+
+def remove_key() -> None:
+    _key_path().unlink(missing_ok=True)
+    _jwt.clear()
+
+
+def status() -> dict:
+    """What Settings shows: whether there is a key, and for which app. Never the key."""
+    k = key()
+    return {"set": k is not None, "app": k["app"] if k else ""}
 
 
 def authorization(k: dict) -> str:
@@ -228,16 +270,15 @@ def main(argv: list[str]) -> int:
         print("Usage: ./ham apple-push FILE | off   (docs/IOS-PUSH.md)", file=sys.stderr)
         return 2
     if argv[0] == "off":
-        _key_path().unlink(missing_ok=True)
+        remove_key()
         print("The Apple push key is removed.")
         return 0
     try:
-        k = check_key(json.loads(Path(argv[0]).read_text("utf-8")))
+        k = read_file(Path(argv[0]).read_text("utf-8"))
+        store(k)
     except (OSError, ValueError) as exc:
         print(f"Not taken over: {exc}", file=sys.stderr)
         return 1
-    _key_path().parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    atomic_write(_key_path(), json.dumps(k), mode=0o600)
     print(f"Ready. iPhones with the app {k['app']} are told about news when the app is closed. Open the app once on each.")
     return 0
 

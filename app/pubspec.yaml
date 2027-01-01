@@ -1,7 +1,7 @@
 name: hermes_agent_manager
 description: "Talk to your Hermes agents from phones and computers."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
-version: 0.4.0+5
+version: 0.4.2+6
 
 environment:
   sdk: ^3.14.4

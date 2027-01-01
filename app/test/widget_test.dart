@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -9,6 +10,7 @@ import 'package:hermes_agent_manager/core/app_state.dart';
 import 'package:hermes_agent_manager/core/native.dart';
 import 'package:hermes_agent_manager/core/updates.dart';
 import 'package:hermes_agent_manager/main.dart';
+import 'package:hermes_agent_manager/ui/apple_push_row.dart';
 import 'package:hermes_agent_manager/ui/bottom.dart';
 import 'package:hermes_agent_manager/ui/dialogs.dart';
 import 'package:hermes_agent_manager/ui/kit.dart';
@@ -287,6 +289,64 @@ void main() {
         (_) {},
       );
 
+  testWidgets('an iPhone: no second notification when the server tells it, and a tap opens the conversation', (
+    t,
+  ) async {
+    String? page = 'chats/atlas/old-1';
+    final calls = phoneSide(t, (c) {
+      if (c.method == 'notify') return true;
+      if (c.method != 'opened') return null;
+      final p = page;
+      page = null;
+      return p;
+    });
+    await launch(t);
+    await settle(t, () => app.router.part(1) == 'old-1', 'the page of the notification that started the app');
+    expect(calls.where((c) => c.method == 'push').map((c) => (c.arguments as Map)['on']), everyElement(isTrue));
+    await settle(t, () => app.online && app.boot != null, 'the connection');
+
+    var at = DateTime.now().millisecondsSinceEpoch / 1000;
+    Future<void> news(String text) async {
+      server.push({
+        'type': 'news',
+        'notice': {
+          'id': text,
+          'at': ++at,
+          'kind': 'reply',
+          'profile': 'boreas',
+          'session_id': 'x',
+          'title': 'Boreas',
+          'text': text,
+          'page': 'chats/boreas/x',
+          'tag': 'b',
+        },
+      });
+      await settle(t, () => app.prefs.get<num>('news.last', 0) == at, text);
+    }
+
+    int shown() => calls.where((c) => c.method == 'notify').length;
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await news('One');
+    await settle(t, () => shown() == 1, 'the notification of the app'); // the server has no key
+    server.pushKeys.add({});
+    await fromPhone(t, 'pushToken', {'token': 'aa', 'app': 'com.example.app', 'sandbox': false});
+    await settle(t, () => app.push.on, 'push');
+    expect(server.pushDevices.last['token'], 'aa');
+    await news('Two');
+    await t.pump(const Duration(seconds: 1));
+    expect(shown(), 1); // now Apple does
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    expect(find.text('Two'), findsNothing);
+    await news('Three');
+    await settle(t, () => find.textContaining('Three').evaluate().isNotEmpty, 'the card in the open app');
+
+    await fromPhone(t, 'open', 'chats/atlas/chat-atlas');
+    await settle(t, () => app.router.part(0) == 'atlas' && app.router.part(1) == null, 'the main conversation');
+    await finish(t);
+  });
+
   testWidgets('a call on a phone: the loudspeaker is on, goes off and on, and headphones are shown', (t) async {
     final calls = phoneSide(t);
     List<Object?> asked() => [for (final c in calls.where((c) => c.method == 'speaker')) (c.arguments as Map)['on']];
@@ -472,6 +532,51 @@ void main() {
     await finish(t);
   });
 
+  testWidgets('settings: the key for iPhone notifications, as a file or straight from Apple', (t) async {
+    await launch(t);
+    void give(String name, String text) =>
+        ApplePushRow.pick = () async => (name: name, bytes: Uint8List.fromList(utf8.encode(text)));
+    app.router.go('settings');
+    final choose = find.text('Choose the key file'), save = find.text('Save').last;
+    await settle(t, () => choose.evaluate().isNotEmpty, 'settings');
+    bool says(String s) => find.textContaining(s).evaluate().isNotEmpty;
+
+    give('photo.jpg', 'no key');
+    await press(t, choose);
+    await settle(t, () => says('This is not a key file.'), 'the refusal');
+
+    give('family.json', '{"key": "canary"}');
+    await press(t, choose);
+    await settle(t, () => says('family.json: now save it.'), 'the file');
+    await press(t, find.descendant(of: find.byType(ApplePushRow), matching: save));
+    await settle(t, () => says('A key is installed for the app com.example.app.'), 'the key');
+    expect(server.pushKeys.single, {'file': '{"key": "canary"}'});
+    expect(find.textContaining('canary'), findsNothing);
+
+    await press(t, find.descendant(of: find.byType(ApplePushRow), matching: find.text('Remove')));
+    await settle(t, () => find.text('Remove').evaluate().length > 1, 'the question');
+    await t.tap(find.text('Remove').last);
+    await settle(t, () => choose.evaluate().isNotEmpty, 'the removal');
+    expect(server.pushKeys, isEmpty);
+
+    const apple = '-----BEGIN PRIVATE KEY-----\ncanary\n-----END PRIVATE KEY-----\n';
+    give('AuthKey_ABCDE12345.p8', apple);
+    await press(t, choose);
+    await settle(t, () => says('straight from Apple'), 'the three fields');
+    Finder field(String hint) => find.byWidgetPredicate((w) => w is TextField && w.decoration?.hintText == hint);
+    await t.enterText(field('Team ID (10 characters)'), 'TEAM123456');
+    await t.enterText(field('Bundle ID, like com.example.app'), 'com.example.app');
+    await press(t, find.descendant(of: find.byType(ApplePushRow), matching: save));
+    await settle(t, () => says('A key is installed'), 'the key');
+    expect(server.pushKeys.single, {
+      'file': apple,
+      'key_id': 'ABCDE12345', // from the name of the file
+      'team_id': 'TEAM123456',
+      'app': 'com.example.app',
+    });
+    await finish(t);
+  });
+
   testWidgets('settings: a voice counts everywhere, and an agent can have its own', (t) async {
     await launch(t);
     server.fishKey = 'good-key';
@@ -602,7 +707,12 @@ void main() {
   Map<String, dynamic> message(num at, String text) => {
     'type': 'news',
     'notice': {
-      'id': 'm$at', 'at': at, 'kind': 'reply', 'profile': 'nova', 'session_id': 'chat-nova', 'title': 'Nova', //
+      'id': 'm$at',
+      'at': at,
+      'kind': 'reply',
+      'profile': 'nova',
+      'session_id': 'chat-nova',
+      'title': 'Nova', //
       'text': text, 'page': 'chats/nova', 'tag': 'nova:chat-nova',
     },
   };
@@ -705,7 +815,9 @@ void main() {
       'apps': {
         'android': {'version': '9.1.0', 'url': 'https://github.com/o/r/a.apk'},
       },
-      'app_latest': '9.1.0', 'changelog': 'https://github.com/o/r/blob/main/CHANGELOG.md', 'job': job, //
+      'app_latest': '9.1.0',
+      'changelog': 'https://github.com/o/r/blob/main/CHANGELOG.md',
+      'job': job, //
     };
     expect(find.text('Update the server and this app'), findsNothing);
     server.update = info(true);

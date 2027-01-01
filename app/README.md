@@ -48,6 +48,9 @@ GitHub checks with every change that the iPhone app compiles (`.github/workflows
    change the bundle identifier of the single targets any more.
 2. Choose your team for **both** targets, Runner and ShareExtension. Xcode then registers the app group `group.<APP_BUNDLE_ID>`.
 
+3. With a free Apple account set `APP_PUSH = NO`, in the same three places. Such an account cannot sign push notifications; everything else
+   works. With a paid account leave it at `YES`: [iPhone push](../docs/IOS-PUSH.md) says what else is needed.
+
 The app group is how the share extension hands files to the app. If your account cannot sign it, delete
 `CODE_SIGN_ENTITLEMENTS` from both targets: everything else works, and the entry in the share sheet says why it does not.
 
@@ -62,8 +65,8 @@ The app group is how the share extension hands files to the app. If your account
   have it here, so there it is off by default and a tap on the circle interrupts. With headphones you can turn it on.
 - The screen stays on during a call. In the background a call only goes on with the setting *show it in the car* (Android, iOS).
 - After hanging up, Android keeps a small notification until the agent is done, then tells you. iOS allows about half a minute after leaving
-  the app; anything later is shown when you open it again. Linux uses `notify-send`; Windows shows it inside the app only.
-  No push service and no account are involved. Notifications about new messages and their limits: [`docs/INSTALL.md`](../docs/INSTALL.md).
+  the app; anything later is shown when you open it again, or comes through Apple when your server has a [push key](../docs/IOS-PUSH.md). Linux uses `notify-send`; Windows shows it inside the app only.
+  Otherwise no push service and no account are involved. Notifications about new messages and their limits: [`docs/INSTALL.md`](../docs/INSTALL.md).
 - Some browsers record voice notes as WebM, which this app cannot play. The words are shown.
 
 ## Code

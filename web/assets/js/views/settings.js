@@ -45,7 +45,7 @@ export async function renderMain(main) {
   try { s = await api('/api/settings'); }
   catch (e) { clear(scroll).append(el('div', { class: 'banner err' }, icon('alert'), el('div', { text: `Couldn’t load the settings: ${e.message}` })), browserPart()); return; }
   const serverPart = el('div');
-  const draw = () => clear(serverPart).append(assistantPart(s, save), voicePart(s, save, set), agentsPart(s, save, set), serverSection(s, save));
+  const draw = () => clear(serverPart).append(assistantPart(s, save), voicePart(s, save, set), agentsPart(s, save, set), serverSection(s, save, set));
   const set = (next) => { s = next; draw(); };
   const save = async (patch, { redraw = true } = {}) => {
     try { s = await api('/api/settings', { body: patch }); toast('Saved', 'ok'); if (redraw) draw(); return true; }
@@ -244,10 +244,46 @@ function agentsPart(s, save, set) {
   }));
 }
 
-function serverSection(s, save) {
+/** The key for notifications on iPhones whose app is closed (docs/IOS-PUSH.md). It goes to the server and never comes back. */
+const MAX_KEY_FILE = 8 * 1024;
+function applePushRow(s, set) {
+  const on = s.apple_push, note = message(), pick = el('input', { type: 'file', hidden: true, 'aria-label': 'Key file for iPhone notifications' });
+  const field = (label, hint) => el('input', { class: 'input', 'aria-label': label, placeholder: hint, autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false', maxlength: '155' });
+  const ids = { key_id: field('Key ID', 'Key ID (10 characters)'), team_id: field('Team ID', 'Team ID (10 characters)'), app: field('Bundle ID', 'Bundle ID, like com.example.app') };
+  const own = el('div', { class: 'set-own', hidden: true }, ...Object.values(ids));
+  let file = '';
+  const saveIt = button('Save', async () => {
+    note.say('Saving…');
+    try {
+      set(await api('/api/settings/apple-push', { body: { file, ...(own.hidden ? {} : Object.fromEntries(Object.entries(ids).map(([k, i]) => [k, i.value.trim()]))) } }));
+      toast('Saved', 'ok');
+    } catch (e) { note.say(e.message, 'err'); }
+  }, 'primary');
+  saveIt.hidden = true;
+  pick.addEventListener('change', async () => {
+    const f = pick.files[0]; if (!f) return;
+    file = ''; own.hidden = saveIt.hidden = true;
+    const text = f.size > MAX_KEY_FILE ? '' : await f.text().catch(() => '');
+    pick.value = '';
+    const apple = text.includes('PRIVATE KEY-----') && !text.trimStart().startsWith('{');
+    if (!apple && !text.trimStart().startsWith('{')) { note.say('This is not a key file.', 'err'); return; }
+    file = text; own.hidden = !apple; saveIt.hidden = false;
+    if (apple) ids.key_id.value = /^AuthKey_([A-Z0-9]{10})/.exec(f.name)?.[1] || '';
+    note.say(apple ? `${f.name}: a key straight from Apple. Fill in the three fields, then save.` : `${f.name}: now save it.`);
+  });
+  const remove = on.set ? button('Remove', async () => {
+    if (!await confirmDialog({ title: 'Remove the key for iPhone notifications?', body: 'iPhones then hear about news only while the app is open.', confirmLabel: 'Remove', danger: true })) return;
+    try { set(await api('/api/settings/apple-push/remove', { body: {} })); toast('Removed', 'ok'); } catch (e) { note.say(e.message, 'err'); }
+  }) : null;
+  return row('iPhone notifications', on.set ? `A key is installed for the app ${on.app}. Open the app once on each iPhone.` : 'Also when the app is closed. Choose the key file you got from whoever built the iPhone app, then save.',
+    pick, button(on.set ? 'Choose another key file' : 'Choose the key file', () => pick.click()), remove, own, saveIt, note);
+}
+
+function serverSection(s, save, set) {
   return el('div', null, section('Server'),
     row('Web addresses', `Names this server may be opened under, separated by commas. ${s.active_hosts.length ? `Allowed now: ${s.active_hosts.join(', ')}.` : 'Only this computer itself for now.'} A Tailscale name is found by itself.`,
-      ...textField('Web addresses', s.public_hosts.join(', '), 'agents.example.com', v => save({ public_hosts: v.split(/[\s,]+/).filter(Boolean) }))));
+      ...textField('Web addresses', s.public_hosts.join(', '), 'agents.example.com', v => save({ public_hosts: v.split(/[\s,]+/).filter(Boolean) }))),
+    applePushRow(s, set));
 }
 
 // ---------------------------------------------------------------------------------------------- account

@@ -299,6 +299,21 @@ class FakeServer {
         case '/api/settings/fish-key':
           fishKey = body['key'] as String;
           return json({'ok': true});
+        case '/api/push/apple' when pushAnswers:
+          pushDevices.add(body);
+          return json({'ok': true, 'on': pushKeys.isNotEmpty});
+        case '/api/push/apple/remove' when pushAnswers:
+          pushDevices.add(const {});
+          return json({'ok': true});
+        case '/api/push/apple' || '/api/push/apple/remove':
+          return json({'error': 'away'}, 502);
+        case '/api/settings/apple-push':
+          if (body['key_id'] == '') return json({'error': 'The key ID is missing.'}, 400);
+          pushKeys.add(body);
+          return json(_settings());
+        case '/api/settings/apple-push/remove':
+          pushKeys.clear();
+          return json(_settings());
         case '/api/settings/fish-test':
           return json({'ok': fishKey.startsWith('good'), 'error': 'key refused', 'ms': 200});
         case '/api/settings/speaking':
@@ -526,6 +541,13 @@ class FakeServer {
 
   bool updateCheck = true;
 
+  /// What iPhones said about themselves; an empty one: removed.
+  final pushDevices = <J>[];
+  bool pushAnswers = true;
+
+  /// What was sent as a key for iPhone notifications.
+  final pushKeys = <J>[];
+
   J _settings() => {
     'name': 'Demo',
     'update_check': updateCheck,
@@ -540,6 +562,7 @@ class FakeServer {
       'piper_voice': '',
       'fish_key': {'set': fishKey.isNotEmpty, 'source': 'app'},
     },
+    'apple_push': {'set': pushKeys.isNotEmpty, 'app': pushKeys.isEmpty ? '' : 'com.example.app'},
     'stt': {
       'model': 'base',
       'models': ['tiny', 'base', 'small'],

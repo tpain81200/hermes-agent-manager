@@ -12,6 +12,7 @@ import '../core/app_state.dart';
 import '../core/fmt.dart';
 import '../core/models.dart';
 import '../core/native.dart';
+import 'apple_push_row.dart';
 import 'dialogs.dart';
 import 'kit.dart';
 import 'move_section.dart';
@@ -746,6 +747,8 @@ class _SettingsViewState extends State<SettingsView> {
           ),
         ],
       ),
+      if (s['apple_push'] is Map) // not from a server before 0.4.2
+        ApplePushRow(asMap(s['apple_push']), (next) => setState(() => _s = next), key: const ValueKey('apple-push')),
     ];
   }
 
@@ -851,7 +854,9 @@ class _SettingsViewState extends State<SettingsView> {
         text:
             'New messages, questions that wait for you, and finished or failed jobs, from all servers. '
             '${Platform.isIOS
-                ? 'On an iPhone only while the app is open and for about half a minute after: more needs Apple’s paid push service.'
+                ? app.push.on
+                      ? 'Also when the app is closed. A tap opens the conversation.'
+                      : 'On an iPhone only while the app is open and for about half a minute after, until this server has the key for iPhone notifications (under Server).'
                 : Platform.isAndroid
                 ? 'A tap opens the conversation.'
                 : 'The app must be running; its window may be minimised.'}',
@@ -879,7 +884,12 @@ class _SettingsViewState extends State<SettingsView> {
       SetRow(
         'Tell me when it is done',
         text: 'After you hang up, the agent finishes its work and you get a notification.',
-        children: [Seg(onOff, prefs.notify, (v) => set(() => prefs.notify = v))],
+        children: [
+          Seg(onOff, prefs.notify, (v) {
+            set(() => prefs.notify = v);
+            app.applyNews();
+          }),
+        ],
       ),
       SetRow(
         'Play voice replies',

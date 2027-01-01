@@ -14,8 +14,10 @@ import aiohttp
 from aiohttp import web
 
 from . import config, hermes_voice, live, platforms, settings, style
+from .followup import apns
 from .gateway_bridge import GatewayError
 from .manage import load_config
+from .servers import HEADER
 
 log = logging.getLogger("ham.settings")
 
@@ -29,6 +31,7 @@ PIPER_CATALOG = {
     "it_IT-paola-medium": "Italian, Paola", "nl_NL-mls-medium": "Dutch", "pt_BR-faber-medium": "Portuguese (Brazil), Faber",
 }
 MAX_VOICE_FILE = 200 * 1024 * 1024
+MAX_PUSH_KEY = 16 * 1024  # the whole request; a key file has less than 1 KB
 
 
 def jerr(message, status=400):
@@ -99,6 +102,7 @@ def view(store) -> dict:
         "public_hosts": s["public_hosts"], "active_hosts": sorted(config.public_hosts()), "order": list(agents), "agents": agents,
         "voice": {**s["voice"], "fish_key": {"set": key is not None, "source": source},
                   "piper": {"installed": live.find_piper_python() is not None, "voices": installed}},
+        "apple_push": apns.status() if apns else {"set": False, "app": ""},
         "stt": {"provider": main["provider"], "model": main["model"], "models": list(STT_MODELS)},
         "options": {"engines": list(settings.ENGINES), "fish_models": list(settings.FISH_MODELS),
                     "piper_voices": [{"id": i, "label": PIPER_CATALOG.get(i, i), "installed": i in installed}
@@ -293,6 +297,41 @@ async def speaking(request):
     return await _answer(request)
 
 
+@_writable
+async def apple_push(request):
+    """The key for notifications on iPhones (server/apns.py): {"file": its text, and for Apple's own .p8 "key_id", "team_id", "app"}."""
+    if HEADER in request.headers:  # another server passes requests on for agents only
+        return jerr("only for the owner", 403)
+    try:
+        if (request.content_length or 0) > MAX_PUSH_KEY:
+            raise web.HTTPRequestEntityTooLarge(max_size=MAX_PUSH_KEY, actual_size=request.content_length)
+        body = await _body(request.clone(client_max_size=MAX_PUSH_KEY))
+    except web.HTTPRequestEntityTooLarge:
+        return jerr("This file is too large for a key file.", 413)
+    given = [body.get(k, "") for k in ("file", "key_id", "team_id", "app")]
+    if not all(isinstance(v, str) for v in given) or not given[0].strip():
+        return jerr("Choose the key file first.")
+    if not apns:
+        return jerr("A Python package for Apple push is missing on the server: run ./install.sh there.", 409)
+    try:
+        await asyncio.to_thread(lambda: apns.store(apns.read_file(*given)))
+    except ValueError as exc:
+        return jerr(f"{str(exc)[0].upper()}{str(exc)[1:]}.")
+    log.info("Apple push key stored")
+    return await _answer(request)
+
+
+@_writable
+async def apple_push_remove(request):
+    if HEADER in request.headers:
+        return jerr("only for the owner", 403)
+    await _body(request)
+    if apns:
+        await asyncio.to_thread(apns.remove_key)
+    log.info("Apple push key removed")
+    return await _answer(request)
+
+
 def register(app: web.Application) -> None:
     app["voice_download"] = asyncio.Lock()
     app["voice_problem"] = {"text": ""}
@@ -306,3 +345,5 @@ def register(app: web.Application) -> None:
     r.add_post("/api/settings/voice-everywhere", voice_everywhere)
     r.add_post("/api/settings/stt", stt)
     r.add_post("/api/settings/speaking", speaking)
+    r.add_post("/api/settings/apple-push", apple_push)
+    r.add_post("/api/settings/apple-push/remove", apple_push_remove)

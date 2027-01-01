@@ -34,3 +34,13 @@ jobs:
           test "$(plutil -extract CFBundleVersion raw $APP/Info.plist)" = "$(plutil -extract CFBundleVersion raw $EXT/Info.plist)"
           test "$(plutil -extract HAMAppGroup raw $APP/Info.plist)" = "$(plutil -extract HAMAppGroup raw $EXT/Info.plist)"
           test "$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw $APP/Info.plist)" = "$(plutil -extract HAMScheme raw $EXT/Info.plist)"
+      - name: Push is in the entitlements, and APP_PUSH=NO leaves it out (an account without it can sign)
+        working-directory: app/ios
+        run: |
+          for push in YES NO; do
+            file=$(xcodebuild -project Runner.xcodeproj -target Runner -configuration Release -showBuildSettings $([ $push = YES ] || echo APP_PUSH=NO) 2>/dev/null |
+              sed -n 's/^ *CODE_SIGN_ENTITLEMENTS = //p' | head -1)
+            echo "$push: $file"
+            plutil -lint "$file"
+            [ "$(grep -c aps-environment "$file")" = "$([ $push = YES ] && echo 1 || echo 0)" ]
+          done

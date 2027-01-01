@@ -131,6 +131,7 @@ class _ManagerAppState extends State<ManagerApp> {
   void _fromSystem(String what, Object? value) {
     if (what == 'shared') return unawaited(_takeShared());
     if (what == 'open') return _open('$value');
+    if (what == 'pushToken') return widget.app.push.token(value);
     liveCallFromSystem?.call(what, value);
   }
 
@@ -154,6 +155,7 @@ class _ManagerAppState extends State<ManagerApp> {
       (WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed) == AppLifecycleState.resumed;
 
   Future<void> _show(Json n, String page) async {
+    if (!_looking && widget.app.push.on) return; // the server tells this iPhone through Apple
     final picture = widget.app.picture(asText(n['profile']));
     if (!_looking &&
         await Native.notify(asText(n['title']), asText(n['text']), page, tag: asText(n['tag']), picture: picture))
@@ -169,7 +171,11 @@ class _ManagerAppState extends State<ManagerApp> {
   void _open(String page) {
     if (widget.app.phase != Phase.signedIn || page.isEmpty || liveCallOpen) return;
     _nav.currentState?.popUntil((r) => r.isFirst);
-    widget.app.router.go(page);
+    // A server names the conversation; the agent's main one has a shorter address.
+    final p = page.split('/');
+    final main =
+        p.length == 3 && p[0] == 'chats' && enc(widget.app.agent(Uri.decodeComponent(p[1]))?.chatId ?? '') == p[2];
+    widget.app.router.go(main ? 'chats/${p[1]}' : page);
   }
 
   Future<void> _opened() async => _open(await Native.opened() ?? '');

@@ -1,6 +1,8 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:hermes_agent_manager/core/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hermes_agent_manager/core/api.dart';
 import 'package:hermes_agent_manager/core/app_state.dart';
@@ -323,6 +325,79 @@ void main() {
       );
       expect(app.phase, Phase.signedIn);
       await c.send('Still here?');
+    });
+
+    test('an iPhone: the server learns its token, each change, and that it is gone', () async {
+      List<Object?> last() => [
+        for (final k in const ['token', 'news', 'calls']) server.pushDevices.lastOrNull?[k],
+      ];
+      app.push.token({'token': 'aa', 'app': 'com.example.app', 'sandbox': false}); // before the sign-in: kept
+      await app.signIn(parseServerAddress(server.address)!, FakeServer.password);
+      await until(() => server.pushDevices.isNotEmpty, what: 'the token');
+      expect(server.pushDevices.first, {
+        'token': 'aa',
+        'app': 'com.example.app',
+        'sandbox': false,
+        'news': true,
+        'calls': true,
+      });
+      expect(app.push.on, isFalse); // the server has no key
+      await until(() => app.online && server.sockets.isNotEmpty, what: 'the connection');
+
+      server.pushKeys.add({});
+      server.push({'type': 'settings'}); // a key was stored
+      await until(() => app.push.on, what: 'push');
+
+      app.push.token({'token': 'bb', 'app': 'com.example.app', 'sandbox': false});
+      await until(() => '${last()}' == '[bb, true, true]', what: 'the new token');
+      app.prefs.news = false;
+      app.applyNews();
+      app.prefs.notify = false;
+      app.applyNews();
+      await until(() => server.pushDevices.last.isEmpty && !app.push.on, what: 'the end');
+      app.prefs.notify = true;
+      app.applyNews();
+      await until(() => '${last()}' == '[bb, false, true]' && app.push.on, what: 'calls only');
+
+      // While the server cannot answer, the app tells what it can itself, and asks again later.
+      server.pushAnswers = false;
+      await app.push.tell();
+      expect(app.push.on, isFalse);
+      server.pushAnswers = true;
+      await app.push.tell();
+      expect(app.push.on, isTrue);
+
+      // A new password means a new sign-in, which the server has to know for this phone.
+      final before = server.pushDevices.length;
+      await app.changePassword(FakeServer.password, 'another-password');
+      await until(() => server.pushDevices.length > before, what: 'the phone under the new sign-in');
+
+      await app.signOut();
+      expect(server.pushDevices.last, isEmpty);
+      expect(app.push.on, isFalse);
+    });
+
+    test('an iPhone signs out without a connection', () async {
+      await app.signIn(parseServerAddress(server.address)!, FakeServer.password);
+      server.pushKeys.add({});
+      app.push.token({'token': 'aa', 'app': 'com.example.app', 'sandbox': true});
+      await until(() => app.push.on, what: 'push');
+      final calls = <Object?>[];
+      const channel = MethodChannel('hermes_agent_manager/native');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (c) async {
+        if (c.method == 'push') calls.add((c.arguments as Map)['on']);
+        return null;
+      });
+      Native.likePhone = true;
+      addTearDown(() {
+        Native.likePhone = false;
+        messenger.setMockMethodCallHandler(channel, null);
+      });
+      await server.close();
+      await app.signOut();
+      expect((app.phase, tokens.token, app.push.on), (Phase.signedOut, null, false));
+      expect(calls, [false]); // iOS gives the token up, so Apple refuses it from now on
     });
 
     test('an ended conversation is read-only', () async {
