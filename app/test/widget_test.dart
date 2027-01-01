@@ -252,7 +252,7 @@ void main() {
     await t.pump(const Duration(seconds: 1));
     expect(find.text('News 51'), findsOneWidget);
     expect(bold(), isFalse);
-    expect(server.readAt['atlas'], 1767250051.0);
+    await settle(t, () => server.readAt['atlas'] == 1767250051.0, 'that the server knows');
     // In the background nothing is read.
     app.router.go('chats/atlas');
     await settle(t, () => find.textContaining('News 51').evaluate().isNotEmpty, 'the chat');
@@ -303,7 +303,7 @@ void main() {
     await launch(t);
     await settle(t, () => app.router.part(1) == 'old-1', 'the page of the notification that started the app');
     expect(calls.where((c) => c.method == 'push').map((c) => (c.arguments as Map)['on']), everyElement(isTrue));
-    await settle(t, () => app.online && app.boot != null, 'the connection');
+    await settle(t, () => app.online && server.sockets.isNotEmpty && app.boot != null, 'the connection');
 
     var at = DateTime.now().millisecondsSinceEpoch / 1000;
     Future<void> news(String text) async {
@@ -637,7 +637,7 @@ void main() {
 
   testWidgets('an approval from anywhere: on every page, in full, one tap', (t) async {
     await launch(t);
-    await settle(t, () => app.online, 'the connection');
+    await settle(t, () => app.online && server.sockets.isNotEmpty, 'the connection');
     final long = 'POST /messages\n${'To 555-0100: ready\n' * 80}LAST LINE';
     server.push({
       'type': 'owner_input',
@@ -656,6 +656,7 @@ void main() {
       ],
     });
     await settle(t, () => find.textContaining('Atlas needs you: Send a message').evaluate().isNotEmpty, 'the banner');
+    await t.pump(const Duration(milliseconds: 500)); // until it stands still
     await t.tap(find.textContaining('Atlas needs you: Send a message'));
     await settle(t, () => find.text('Approve').evaluate().isNotEmpty, 'the card');
     expect(find.text(long), findsOneWidget);
@@ -671,7 +672,11 @@ void main() {
 
   testWidgets('news: told once, not for the open conversation, and a tap opens the page', (t) async {
     await launch(t);
-    await settle(t, () => app.prefs.get<num>('news.last', 0) > 0 || app.online, 'the connection');
+    await settle(
+      t,
+      () => app.prefs.get<num>('news.last', 0) > 0 || (app.online && server.sockets.isNotEmpty),
+      'the connection',
+    );
     final now = DateTime.now().millisecondsSinceEpoch / 1000 + 5;
     void tell(num at, String sid, String text) => server.push({
       'type': 'news',
@@ -723,7 +728,7 @@ void main() {
       t,
     ) async {
       await launch(t, size: size);
-      await settle(t, () => app.online, 'the connection');
+      await settle(t, () => app.online && server.sockets.isNotEmpty, 'the connection');
       app.router.go('chats/atlas');
       await settle(t, () => find.byType(TextField).evaluate().isNotEmpty, 'the chat');
       final now = DateTime.now().millisecondsSinceEpoch / 1000 + 5;

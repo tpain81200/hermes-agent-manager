@@ -118,6 +118,8 @@ class Api {
       throw ApiException('Could not reach the server.');
     } on http.ClientException {
       throw ApiException('Could not reach the server.');
+    } on OSError {
+      throw ApiException('Could not reach the server.'); // a connection reset at the wrong moment comes as it is
     }
   }
 
