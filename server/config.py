@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-VERSION = "0.4.0"  # also in release.json, and the first heading of CHANGELOG.md
+VERSION = "0.4.1"  # also in release.json, and the first heading of CHANGELOG.md
 API_VERSION = 1
 APP_ID = "hermes-agent-manager"
 

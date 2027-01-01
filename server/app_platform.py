@@ -348,8 +348,9 @@ def _letters(text) -> str:
 
 def read_ask(text: str) -> tuple[str, str]:
     """(what is asked, the reasons) from the words Hermes writes for a chat app: a heading, how to answer, notes, and the
-    command or the jobs between ``` marks."""
-    m = re.search(r"^```[^\n]*\n(.*?)\n?```\s*$", text, re.S | re.M)
+    command or the jobs between ``` marks. Up to the LAST closing mark: a command can hold such marks itself, and a card must not
+    leave out part of what is approved."""
+    m = re.search(r"^```[^\n]*\n(.*)\n?```\s*$", text, re.S | re.M)
     head = re.sub(r"[*_⚠️]+", "", text.strip().splitlines()[0]).strip() if text.strip() else ""
     rest = text[:m.start()] + text[m.end():] if m else ""
     notes = [x.strip() for x in rest.strip().splitlines()[1:] if x.strip() and "/approve" not in x and "If you don't answer" not in x]

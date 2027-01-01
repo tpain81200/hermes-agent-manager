@@ -2,6 +2,11 @@
 
 The newest version is at the top. How to update: [docs/INSTALL.md](docs/INSTALL.md#updates).
 
+## 0.4.1
+
+- **Approval cards** show the whole command, also when it contains ``` marks itself. Before, part of it could be missing from the card.
+- **iPhone push, server side:** with an Apple push key the server can tell a closed iPhone app about news. Without a key nothing changes.
+
 ## 0.4.0
 
 - **Update notices.** The app says when a newer version is out, and what is behind: the server, the app on this device, or both. With the
